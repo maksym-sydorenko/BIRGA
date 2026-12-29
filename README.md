@@ -42,7 +42,7 @@ Birga\bin\x64\Release\Birga.exe
 
 The `Birga.Setup` project makes an installer. Build the solution in the `Release` configuration, or run the command above, and take the result from `Setup/bin`. It installs the app for the current user and does not need administrator rights. The setup is not signed, so Windows may show a warning when it starts.
 
-GitHub Actions builds the setup on every push to `main`: open the latest run on the [Actions](https://github.com/maksym-sydorenko/BIRGA/actions) page and download `Birga-setup`. A tag such as `v1.2.3` also publishes a release with the setup of that version.
+GitHub Actions builds the setup on every push to `main`: open the latest run on the [Actions](https://github.com/maksym-sydorenko/BIRGA/actions) page and download `Birga-setup`. A tag such as `v1.2.3` also publishes a release with the setup of that version and the trained model.
 
 ### Use
 
@@ -52,6 +52,8 @@ GitHub Actions builds the setup on every push to `main`: open the latest run on 
 4. Click a stock to see its chart. Signals are highlighted in the list.
 
 The model is saved after training to `%LOCALAPPDATA%\BIRGA` and loaded on the next start. The next training replaces it. Use **Save model...** to keep a copy in another folder and **Load model...** to return to it.
+
+To try the app without training, download `Birga-model-*.zip` from the [latest release](https://github.com/maksym-sydorenko/BIRGA/releases/latest), unpack it and choose the folder with **Load model...**. You still need your own charts. Please read the [disclaimer](#disclaimer) first.
 
 Use **Scan** after you update the CSV files, and update the report dates about once a quarter.
 
@@ -121,6 +123,7 @@ Signals come true about 2 times more often than an average day, but **about 3 of
 | `Birga/TrainingData.cs` | Features, target and split by date |
 | `Birga/Model.cs` | Training, estimation, saving and loading |
 | `Birga/VisibleRangeRule.cs` | Vertical scale of the chart |
+| `Model/` | Trained model for releases. Replace it when the features or the file format change |
 | `Setup/` | Installer, made with [WiX](https://wixtoolset.org/) |
 | `.github/workflows/build.yml` | Build on GitHub |
 
@@ -128,7 +131,9 @@ Built with [ML.NET](https://github.com/dotnet/machinelearning) and [ScottPlot](h
 
 ## Disclaimer
 
-This project is for research and education. It is not financial advice.
+The app and the trained model are for research and education only. They are not financial advice.
+
+They are provided "as is", without warranty of any kind. You use them at your own risk. The authors are not liable for any losses or other damage resulting from the use of the app, the model or their results.
 
 ## License
 
