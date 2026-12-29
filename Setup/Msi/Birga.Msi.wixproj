@@ -1,0 +1,25 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <!-- Increase for every release, otherwise the previous version is not replaced -->
+    <ProductVersion>1.0.0</ProductVersion>
+    <OutputName>Birga-$(ProductVersion)-x64</OutputName>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <OutputPath>$(MSBuildThisFileDirectory)..\bin\</OutputPath>
+    <!-- Separate for each version, otherwise a changed version does not rebuild the package -->
+    <IntermediateOutputPath>obj\$(ProductVersion)\</IntermediateOutputPath>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <AppProject>$(MSBuildThisFileDirectory)..\..\Birga\Birga.csproj</AppProject>
+    <AppFolder>$(MSBuildThisFileDirectory)..\..\Birga\bin\x64\Release</AppFolder>
+    <DefineConstants>ProductVersion=$(ProductVersion);AppFolder=$(AppFolder)</DefineConstants>
+    <!-- These checks do not allow files in the user profile, but it is the right place for a per-user setup -->
+    <SuppressIces>ICE38;ICE64;ICE91</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.2" />
+  </ItemGroup>
+  <Target Name="BuildApp" BeforeTargets="BeforeBuild">
+    <MSBuild Projects="$(AppProject)" Targets="Restore" Properties="Configuration=Release;Platform=x64;IsRestoring=true" />
+    <MSBuild Projects="$(AppProject)" Targets="Build" Properties="Configuration=Release;Platform=x64" />
+  </Target>
+</Project>

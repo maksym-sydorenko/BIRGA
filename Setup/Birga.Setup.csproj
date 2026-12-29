@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.Build.NoTargets/3.7.56">
+  <!-- Visual Studio cannot open WiX projects without an extension, so this project shows and builds Msi\Birga.Msi.wixproj.
+       The version of the setup is set there. The result is bin\Birga-(version)-x64.msi -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <Configurations>Debug;Release</Configurations>
+    <Platforms>x64</Platforms>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <!-- Always run the build, WiX checks itself what has changed -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Msi\*.*" />
+  </ItemGroup>
+  <Target Name="BuildMsi" AfterTargets="Build">
+    <MSBuild Projects="Msi\Birga.Msi.wixproj" Targets="Restore" Properties="Configuration=Release;Platform=x64;IsRestoring=true" RemoveProperties="TargetFramework" />
+    <MSBuild Projects="Msi\Birga.Msi.wixproj" Targets="Build" Properties="Configuration=Release;Platform=x64" RemoveProperties="TargetFramework" />
+  </Target>
+</Project>

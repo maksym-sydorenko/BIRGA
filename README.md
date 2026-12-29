@@ -37,6 +37,12 @@ Birga\bin\x64\Release\Birga.exe
 
 `dotnet build` does not work for this project.
 
+### Setup
+
+The `Birga.Setup` project makes an installer. Build the solution in the `Release` configuration, or run the command above, and take the result from `Setup/bin`. It installs the app for the current user and does not need administrator rights. The setup is not signed, so Windows may show a warning when it starts.
+
+GitHub Actions builds the setup on every push to `main`: open the latest run on the [Actions](https://github.com/maksym-sydorenko/BIRGA/actions) page and download `Birga-setup`. A tag such as `v1.2.3` also publishes a release with the setup of that version.
+
 ### Use
 
 1. **Open charts folder...** and choose a folder with CSV files.
@@ -107,9 +113,15 @@ Signals come true about 1.6 times more often than an average day, but **about 4 
 | `Birga/TrainingData.cs` | Features, target and split by date |
 | `Birga/Model.cs` | Training, estimation, saving and loading |
 | `Birga/VisibleRangeRule.cs` | Vertical scale of the chart |
+| `Setup/` | Installer, made with [WiX](https://wixtoolset.org/) |
+| `.github/workflows/build.yml` | Build on GitHub |
 
 Built with [ML.NET](https://github.com/dotnet/machinelearning) and [ScottPlot](https://scottplot.net/).
 
 ## Disclaimer
 
 This project is for research and education. It is not financial advice.
+
+## License
+
+[MIT](LICENSE)

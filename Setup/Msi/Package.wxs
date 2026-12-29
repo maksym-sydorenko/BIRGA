@@ -1,0 +1,48 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+  <Package Name="BIRGA" Manufacturer="Maksym Sydorenko" Version="$(ProductVersion)"
+           UpgradeCode="7B0C5B52-3F0E-4B7B-9C55-6C1D2E0A4F31" Scope="perUser" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of BIRGA is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <PropertyRef Id="WIX_IS_NETFRAMEWORK_472_OR_LATER_INSTALLED" />
+    <Launch Condition="Installed OR WIX_IS_NETFRAMEWORK_472_OR_LATER_INSTALLED"
+            Message="BIRGA needs .NET Framework 4.7.2 or newer. Install it from https://dotnet.microsoft.com/download/dotnet-framework and run this setup again." />
+
+    <Icon Id="AppIcon" SourceFile="..\..\Birga\ico\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/maksym-sydorenko/BIRGA" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="BIRGA" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Files Directory="INSTALLFOLDER" Include="$(AppFolder)\**">
+        <Exclude Files="$(AppFolder)\**.pdb" />
+        <Exclude Files="$(AppFolder)\**.xml" />
+        <!-- Other platforms -->
+        <Exclude Files="$(AppFolder)\**.dylib" />
+        <Exclude Files="$(AppFolder)\**.so" />
+        <Exclude Files="$(AppFolder)\x86\**" />
+        <Exclude Files="$(AppFolder)\arm64\**" />
+        <!-- Command line tool, the app does not use it -->
+        <Exclude Files="$(AppFolder)\lightgbm.exe" />
+      </Files>
+      <Component Directory="ProgramMenuFolder">
+        <Shortcut Id="StartMenuShortcut" Name="BIRGA" Target="[INSTALLFOLDER]Birga.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\BIRGA" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Directory="DesktopFolder">
+        <Shortcut Id="DesktopShortcut" Name="BIRGA" Target="[INSTALLFOLDER]Birga.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\BIRGA" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

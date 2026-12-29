@@ -5,6 +5,11 @@ VisualStudioVersion = 17.8.34322.80
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Birga", "Birga.csproj", "{0EB94E9C-277D-43E6-A8C1-55A5B8D87A20}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Birga.Setup", "..\Setup\Birga.Setup.csproj", "{3D0F2A64-9B0E-4C39-8F0B-5E8B2C7A1D55}"
+	ProjectSection(ProjectDependencies) = postProject
+		{0EB94E9C-277D-43E6-A8C1-55A5B8D87A20} = {0EB94E9C-277D-43E6-A8C1-55A5B8D87A20}
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -15,6 +20,9 @@ Global
 		{0EB94E9C-277D-43E6-A8C1-55A5B8D87A20}.Debug|x64.Build.0 = Debug|x64
 		{0EB94E9C-277D-43E6-A8C1-55A5B8D87A20}.Release|x64.ActiveCfg = Release|x64
 		{0EB94E9C-277D-43E6-A8C1-55A5B8D87A20}.Release|x64.Build.0 = Release|x64
+		{3D0F2A64-9B0E-4C39-8F0B-5E8B2C7A1D55}.Debug|x64.ActiveCfg = Debug|x64
+		{3D0F2A64-9B0E-4C39-8F0B-5E8B2C7A1D55}.Release|x64.ActiveCfg = Release|x64
+		{3D0F2A64-9B0E-4C39-8F0B-5E8B2C7A1D55}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
