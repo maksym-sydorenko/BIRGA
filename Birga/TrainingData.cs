@@ -13,7 +13,7 @@ namespace Birga
         /// Bars needed before the first described one: a year, 10 bars and 50 bars of average volume
         /// </summary>
         public const int MinBars = 310;
-        public const int FeaturesCount = 41;
+        public const int FeaturesCount = 46;
 
         private const int YearBars = 250;
         private const int AverageVolumeBars = 50;
@@ -24,6 +24,12 @@ namespace Birga
         // Quarters in bars. Companies report every quarter, so what happened then may repeat soon
         private static readonly int[] QuarterLags = { 63, 126, 189, 252 };
 
+        private const int DaysBetweenYears = 364; // the same day of the week a year later
+        private const int MinBarsBetweenReports = 20; // closer filings are about the same report
+        private const int NoReportSoon = 99;
+
+        private readonly List<DateTime> _dates;
+        private readonly List<int> _reportBars = new List<int>(); // the first bars which could react to reports
         private readonly double[] _open;
         private readonly double[] _high;
         private readonly double[] _low;
@@ -34,6 +40,7 @@ namespace Birga
 
         public FeatureBuilder(ChartData chart)
         {
+            _dates = chart.Times;
             _open = chart.Prices.Select(p => p.Open).ToArray();
             _high = chart.Prices.Select(p => p.High).ToArray();
             _low = chart.Prices.Select(p => p.Low).ToArray();
@@ -46,6 +53,48 @@ namespace Birga
                 _change[i] = Math.Abs(Math.Log(_close[i] / _close[i - 1]));
                 _volumeJump[i] = Math.Log((_volume[i] + 1) / (Average(_volume, i - 1, AverageVolumeBars) + 1));
             }
+            foreach (Report report in chart.Reports.OrderBy(r => r.Date))
+            {
+                int bar = _dates.BinarySearch(report.Date);
+                bar = bar < 0 ? ~bar : report.IsAfterClose ? bar + 1 : bar;
+                if (bar > 0 && bar < _close.Length
+                    && (_reportBars.Count == 0 || bar - _reportBars[_reportBars.Count - 1] >= MinBarsBetweenReports))
+                {
+                    _reportBars.Add(bar);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Bars which reacted to reports
+        /// </summary>
+        public IReadOnlyList<int> ReportBars { get { return _reportBars; } }
+
+        /// <summary>
+        /// Next report expected from the ones known at the bar: companies usually report on the same week every year
+        /// </summary>
+        public DateTime? ExpectedReport(int bar)
+        {
+            const int maxDelayDays = 5; // the report may be a little late
+            int last = LastReport(bar);
+            for (int i = Math.Max(0, last - 5); i <= last; ++i)
+            {
+                DateTime expected = _dates[_reportBars[i]].AddDays(DaysBetweenYears);
+                if ((expected - _dates[bar]).TotalDays >= -maxDelayDays)
+                {
+                    return expected;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Index of the last report known at the bar, or -1
+        /// </summary>
+        private int LastReport(int bar)
+        {
+            int index = _reportBars.BinarySearch(bar);
+            return index >= 0 ? index : ~index - 1;
         }
 
         public int Count { get { return _close.Length; } }
@@ -130,9 +179,32 @@ namespace Birga
                 ++sinceBurst;
             }
             result.Add(sinceBurst);
+            AddReportFeatures(result, bar, usual);
 
             // NaN means "unknown" for LightGBM
             return result.Select(v => double.IsInfinity(v) ? float.NaN : (float)v).ToArray();
+        }
+
+        /// <summary>
+        /// Time from the last report and to the next one, and how strongly the price reacted before
+        /// </summary>
+        private void AddReportFeatures(List<double> result, int bar, double usual)
+        {
+            const int reactionsCount = 8;
+            int last = LastReport(bar);
+            if (last < 0)
+            {
+                result.AddRange(new[] { double.NaN, NoReportSoon, double.NaN, double.NaN, double.NaN });
+                return;
+            }
+            double[] reactions = _reportBars.Take(last + 1).Skip(Math.Max(0, last + 1 - reactionsCount))
+                .Select(i => Math.Abs(Math.Log(_close[i] / _close[i - 1])) / usual).ToArray();
+            DateTime? expected = ExpectedReport(bar);
+            result.Add(bar - _reportBars[last]);
+            result.Add(expected == null ? NoReportSoon : Math.Min(NoReportSoon, (expected.Value - _dates[bar]).TotalDays));
+            result.Add(reactions.Average());
+            result.Add(reactions.Max());
+            result.Add(reactions[reactions.Length - 1]);
         }
 
         private double Volatility(int bar, int period)

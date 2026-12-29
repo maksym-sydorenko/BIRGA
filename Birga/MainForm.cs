@@ -19,6 +19,7 @@ namespace Birga
         private const string ColumnProbability = "Probability";
         private const string ColumnRatio = "Vs usual";
         private const string ColumnMove = "Move";
+        private const string ColumnReport = "Report";
         private const string ColumnSignal = "Signal";
 
         private class ScanResult
@@ -27,6 +28,7 @@ namespace Birga
             public DateTime Date;
             public float Probability;
             public double Move;
+            public DateTime? Report;
         }
 
         private readonly FolderBrowserDialog _chartsDialog = new FolderBrowserDialog { Description = "Folder with csv charts" };
@@ -36,6 +38,7 @@ namespace Birga
         private readonly System.Drawing.Font _signalFont;
 
         private string _path = "";
+        private volatile ReportDates _reports = new ReportDates();
         private volatile int _progress = 0;
         private bool _isBusy = false;
         private bool _isModelSaved = false;
@@ -64,6 +67,7 @@ namespace Birga
             _table.Columns.Add(ColumnProbability, typeof(float));
             _table.Columns.Add(ColumnRatio, typeof(float));
             _table.Columns.Add(ColumnMove, typeof(double));
+            _table.Columns.Add(ColumnReport, typeof(DateTime));
             _table.Columns.Add(ColumnSignal, typeof(bool));
             _table.DefaultView.Sort = "[" + ColumnName + "]";
             dgvCharts.DataSource = _table.DefaultView;
@@ -75,6 +79,9 @@ namespace Birga
             dgvCharts.Columns[ColumnProbability].DefaultCellStyle.Format = "P0";
             dgvCharts.Columns[ColumnRatio].DefaultCellStyle.Format = "x0.0";
             dgvCharts.Columns[ColumnMove].DefaultCellStyle.Format = "±0%";
+            dgvCharts.Columns[ColumnReport].DefaultCellStyle.Format = "~MM-dd";
+            dgvCharts.Columns[ColumnReport].ToolTipText = "Expected date of the next company report, estimated from the last year";
+            dgvCharts.Columns[ColumnDate].FillWeight = 130; // the date must fit in bold too
             dgvCharts.Columns[ColumnSignal].Visible = false;
             dgvCharts.Columns[ColumnProbability].ToolTipText = string.Format("Probability of an unusual move in {0} bars, up or down", TrainingData.HorizonBars);
             dgvCharts.Columns[ColumnRatio].ToolTipText = "How many times the probability is higher than for an average bar";
@@ -121,7 +128,7 @@ namespace Birga
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                MessageBox.Show(ex.GetBaseException().Message);
             }
         }
 
@@ -137,7 +144,7 @@ namespace Birga
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                MessageBox.Show(ex.GetBaseException().Message);
             }
         }
 
@@ -173,7 +180,7 @@ namespace Birga
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                MessageBox.Show(ex.GetBaseException().Message);
             }
         }
 
@@ -192,8 +199,20 @@ namespace Birga
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                MessageBox.Show(ex.GetBaseException().Message);
             }
+        }
+
+        private async void btUpdateReports_Click(object sender, EventArgs e)
+        {
+            string folder = _path;
+            await Run((files, log) =>
+            {
+                log("Downloading report dates. The first time it takes several minutes...");
+                _reports = ReportDates.Update(folder, files.Select(Path.GetFileNameWithoutExtension).ToList(), log, percent => _progress = percent);
+                log("Report dates are updated.");
+            });
+            ReloadChart();
         }
 
         private void btYear_Click(object sender, EventArgs e)
@@ -222,9 +241,10 @@ namespace Birga
             string ascending = "[" + column + "]";
             string descending = ascending + " DESC";
             string current = _table.DefaultView.Sort;
-            // Names start from A, numbers from the highest
-            string first = column == ColumnName ? ascending : descending;
-            string second = column == ColumnName ? descending : ascending;
+            // Names start from A, reports from the nearest, numbers from the highest
+            bool isAscendingFirst = column == ColumnName || column == ColumnReport;
+            string first = isAscendingFirst ? ascending : descending;
+            string second = isAscendingFirst ? descending : ascending;
             SortList(current == first ? second : first);
         }
 
@@ -299,6 +319,7 @@ namespace Birga
             btScan.Enabled = !_isBusy && hasCharts && _model.IsReady;
             btSaveModel.Enabled = !_isBusy && _model.IsReady;
             btLoadModel.Enabled = !_isBusy;
+            btUpdateReports.Enabled = !_isBusy && hasCharts;
             dgvCharts.Enabled = !_isBusy;
             tlpSearch.Enabled = !_isBusy;
             pbProgress.Visible = _isBusy;
@@ -345,7 +366,7 @@ namespace Birga
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                MessageBox.Show(ex.GetBaseException().Message);
             }
             finally
             {
@@ -391,6 +412,7 @@ namespace Birga
                 .ToArray();
 
             _path = path;
+            _reports = ReportDates.Load(path);
             Text = "Birga: " + path;
             CloseChart();
             UpdateList(() =>
@@ -487,6 +509,7 @@ namespace Birga
                     row[ColumnProbability] = isFound ? (object)result.Probability : DBNull.Value;
                     row[ColumnRatio] = isFound ? (object)(result.Probability / _model.UsualProbability) : DBNull.Value;
                     row[ColumnMove] = isFound ? (object)result.Move : DBNull.Value;
+                    row[ColumnReport] = isFound && result.Report != null ? (object)result.Report.Value : DBNull.Value;
                     row[ColumnSignal] = isFound && result.Probability >= _model.Threshold;
                 }
             });
@@ -524,6 +547,7 @@ namespace Birga
                     Log(string.Format("{0}: the chart is not shown, {1}", name, problem));
                     return;
                 }
+                chart.Reports = _reports.Get(name);
                 _chart = chart;
                 _dates = chart.Times.Select(t => t.ToOADate()).ToArray();
                 UpdateScores();
@@ -532,6 +556,19 @@ namespace Birga
             catch (Exception ex)
             {
                 Log(string.Format("{0}: {1}", name, ex.Message));
+            }
+        }
+
+        /// <summary>
+        /// Apply new report dates to the current chart
+        /// </summary>
+        private void ReloadChart()
+        {
+            if (_chart != null)
+            {
+                _chart.Reports = _reports.Get(_chartName);
+                UpdateScores();
+                RenderChart(true);
             }
         }
 
@@ -579,7 +616,9 @@ namespace Birga
 
             plot.Add.Candlestick(_chart.Prices);
             plot.Axes.DateTimeTicksBottom();
+            AddReports();
             AddSignals();
+            plot.ShowLegend(Alignment.UpperLeft, ScottPlot.Orientation.Horizontal);
 
             _crosshair = plot.Add.Crosshair(_dates[_dates.Length - 1], _chart.Prices[_dates.Length - 1].Close);
             _crosshair.TextColor = Colors.White;
@@ -630,11 +669,23 @@ namespace Birga
                 return;
             }
             int[] signals = Enumerable.Range(0, _scores.Length).Where(i => _scores[i] >= _model.Threshold).ToArray();
-            AddMarkers(signals.Where(i => _chart.Times[i] < _model.SeenUntil).ToArray(), Colors.Gray, "Signal in the data used for training");
-            AddMarkers(signals.Where(i => _chart.Times[i] >= _model.SeenUntil).ToArray(), Colors.Orange, "Unusual move is likely (up or down)");
-            if (signals.Length > 0)
+            AddMarkers(signals.Where(i => _chart.Times[i] < _model.SeenUntil).ToArray(), Colors.Gray, "Signal (training data)");
+            AddMarkers(signals.Where(i => _chart.Times[i] >= _model.SeenUntil).ToArray(), Colors.Orange, "Signal");
+        }
+
+        /// <summary>
+        /// Mark bars which reacted to company reports
+        /// </summary>
+        private void AddReports()
+        {
+            int[] bars = new FeatureBuilder(_chart).ReportBars.ToArray();
+            if (bars.Length > 0)
             {
-                fpCharts.Plot.ShowLegend(Alignment.UpperLeft, ScottPlot.Orientation.Horizontal);
+                var markers = fpCharts.Plot.Add.Markers(
+                    bars.Select(i => _dates[i]).ToArray(),
+                    bars.Select(i => _chart.Prices[i].Low * 0.985).ToArray(), // slightly below the bar
+                    MarkerShape.FilledDiamond, 8, Colors.RoyalBlue);
+                markers.LegendText = "Report";
             }
         }
 
@@ -697,6 +748,7 @@ namespace Birga
                     log(string.Format("{0}: the chart is not used, {1}", name, problem));
                     continue;
                 }
+                chart.Reports = _reports.Get(name);
                 yield return new KeyValuePair<string, ChartData>(name, chart);
             }
         }
@@ -707,7 +759,7 @@ namespace Birga
         private List<ScanResult> Scan(string[] files, Action<string> log)
         {
             List<ScanResult> results = new List<ScanResult>();
-            int skipped = 0;
+            int skipped = 0, withoutReports = 0;
             foreach (var chart in LoadCharts(files, log))
             {
                 int last = chart.Value.Times.Count - 1;
@@ -717,12 +769,18 @@ namespace Birga
                     ++skipped;
                     continue;
                 }
+                FeatureBuilder builder = new FeatureBuilder(chart.Value);
+                if (builder.ReportBars.Count == 0)
+                {
+                    ++withoutReports;
+                }
                 results.Add(new ScanResult
                 {
                     Name = chart.Key,
                     Date = chart.Value.Times[last],
                     Probability = score,
-                    Move = new FeatureBuilder(chart.Value).UnusualMove(last)
+                    Move = builder.UnusualMove(last),
+                    Report = builder.ExpectedReport(last)
                 });
             }
             log(string.Format("Scan is finished: {0} signals in {1} charts. A signal means a move unusual for the stock is likely in {2} bars, the direction is unknown",
@@ -730,6 +788,10 @@ namespace Birga
             if (skipped > 0)
             {
                 log(string.Format("{0} chart(s) have too short history, {1} bars are needed", skipped, FeatureBuilder.MinBars + 1));
+            }
+            if (withoutReports > 0)
+            {
+                log(string.Format("{0} chart(s) have no report dates, estimates for them are less accurate", withoutReports));
             }
             return results;
         }

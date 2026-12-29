@@ -15,6 +15,10 @@ namespace Birga
         public readonly List<double> Values = new List<double>();
         public readonly List<DateTime> Times = new List<DateTime>();
         public int SkippedLines = 0;
+        /// <summary>
+        /// Known company reports, can be empty
+        /// </summary>
+        public List<Report> Reports = new List<Report>();
 
         /// <summary>
         /// Load chart from file

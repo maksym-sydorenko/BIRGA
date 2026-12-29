@@ -15,7 +15,7 @@ namespace Birga
     {
         private const double SelectedPart = 0.10; // bars with the best scores are treated as signals
         private const string FileName = "birga-scanner.bin";
-        private const string FileHeader = "BIRGA-LGBM-2";
+        private const string FileHeader = "BIRGA-LGBM-3";
 
         private class Row
         {

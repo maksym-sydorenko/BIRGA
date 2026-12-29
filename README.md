@@ -12,7 +12,8 @@ It does **not** predict whether the price will go up or down. Treat a signal as 
 
 - Trains a model on your charts and shows how it did on data it has not seen
 - Estimates every stock in the folder and sorts them by probability
-- Marks past signals on the chart, with volume below the price
+- Marks past signals and company reports on the chart, with volume below the price
+- Downloads the dates of company reports from SEC, the US regulator
 - Remembers the last folder and model, and scans again on start
 
 ## Getting started
@@ -46,11 +47,12 @@ GitHub Actions builds the setup on every push to `main`: open the latest run on 
 ### Use
 
 1. **Open charts folder...** and choose a folder with CSV files.
-2. **Train model**. The app then scans all charts by itself.
-3. Click a stock to see its chart. Signals are highlighted in the list.
-4. **Save model...** to keep the model for the next start.
+2. **Update report dates from SEC**. This is optional, but it makes signals noticeably more accurate. The first time takes several minutes for hundreds of stocks.
+3. **Train model**. The app then scans all charts by itself.
+4. Click a stock to see its chart. Signals are highlighted in the list.
+5. **Save model...** to keep the model for the next start.
 
-Use **Scan** after you update the CSV files.
+Use **Scan** after you update the CSV files, and update the report dates about once a quarter.
 
 ## Data format
 
@@ -69,6 +71,8 @@ Date,Open,High,Low,Close,Volume
 
 Files of 1 KB or less are ignored. Invalid lines are skipped and reported in the log.
 
+Report dates are kept in the same folder, in `report-dates.txt`. They are available only for companies that report to SEC on form 8-K, so funds and most foreign companies have none. Stocks without them are still estimated, but less accurately.
+
 ## Reading the results
 
 | Column | Meaning |
@@ -76,14 +80,15 @@ Files of 1 KB or less are ignored. Invalid lines are skipped and reported in the
 | Probability | Chance of an unusual move within the next 10 trading days |
 | Vs usual | How many times higher this is than for an average day |
 | Move | Size of a move that counts as unusual for this stock |
+| Report | Expected date of the next report: the date of last year's report plus 52 weeks. It is an estimate, not an announced date |
 
-On the chart, orange marks are signals in data the model has not seen. Gray marks are in the period used to build the model, so they look better than they really are.
+On the chart, orange marks are signals in data the model has not seen. Gray marks are in the period used to build the model, so they look better than they really are. Blue diamonds are company reports.
 
 ## How it works
 
 **Target.** A move is unusual when, 10 trading days later, the close has changed at least 1.5 times more than is typical for this stock over the last year.
 
-**Features.** 41 values calculated from price and volume: volatility, trend, distance from highs and lows, volume bursts, and what happened in the same days one to four quarters ago.
+**Features.** 46 values. 41 are calculated from price and volume: volatility, trend, distance from highs and lows, volume bursts, and what happened in the same days one to four quarters ago. 5 describe past reports and the expected date of the next one.
 
 **Model.** Gradient boosted trees (LightGBM through ML.NET).
 
@@ -91,15 +96,16 @@ On the chart, orange marks are signals in data the model has not seen. Gray mark
 
 ## How good is it?
 
-Results on 378 US stocks and the SPY fund, March 2025 to December 2026, on data not used to build the model:
+Results on 378 US stocks and the SPY fund, March 2025 to December 2026, on data not used to build the model, with report dates for 375 of them:
 
 | Selected days | Unusual move happened | Up | Down |
 |---|---|---|---|
 | All days | 12.1% | 6.2% | 5.9% |
 | Simple rule: recent volatility is higher than usual | 14.7% | 8.4% | 6.3% |
-| **Model signals** | **19.0%** | 10.8% | 8.2% |
+| Model signals without report dates | 19.0% | 10.8% | 8.2% |
+| **Model signals** | **25.1%** | 15.0% | 10.2% |
 
-Signals come true about 1.6 times more often than an average day, but **about 4 of 5 do not**. Keep in mind:
+Signals come true about 2 times more often than an average day, but **about 3 of 4 do not**. Keep in mind:
 
 - The stocks were in the S&P 500 at the end of 2014, but data for about a quarter of that list was not available, including companies that were later acquired or went bankrupt.
 - Trading costs are not considered, and the app was not tested as a trading strategy.
@@ -110,6 +116,7 @@ Signals come true about 1.6 times more often than an average day, but **about 4 
 |---|---|
 | `Birga/MainForm.cs` | Window, list of stocks and chart |
 | `Birga/ChartData.cs` | Loading and checking CSV files |
+| `Birga/ReportDates.cs` | Downloading and keeping report dates |
 | `Birga/TrainingData.cs` | Features, target and split by date |
 | `Birga/Model.cs` | Training, estimation, saving and loading |
 | `Birga/VisibleRangeRule.cs` | Vertical scale of the chart |

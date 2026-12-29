@@ -42,6 +42,7 @@
             this.btScan = new System.Windows.Forms.Button();
             this.btSaveModel = new System.Windows.Forms.Button();
             this.btLoadModel = new System.Windows.Forms.Button();
+            this.btUpdateReports = new System.Windows.Forms.Button();
             this.tlpRight = new System.Windows.Forms.TableLayoutPanel();
             this.tlpTop = new System.Windows.Forms.TableLayoutPanel();
             this.lbReadout = new System.Windows.Forms.Label();
@@ -198,10 +199,13 @@
             this.tlpButtons.Controls.Add(this.btScan, 1, 0);
             this.tlpButtons.Controls.Add(this.btSaveModel, 0, 1);
             this.tlpButtons.Controls.Add(this.btLoadModel, 1, 1);
+            this.tlpButtons.Controls.Add(this.btUpdateReports, 0, 2);
+            this.tlpButtons.SetColumnSpan(this.btUpdateReports, 2);
             this.tlpButtons.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tlpButtons.Location = new System.Drawing.Point(7, 658);
             this.tlpButtons.Name = "tlpButtons";
-            this.tlpButtons.RowCount = 2;
+            this.tlpButtons.RowCount = 3;
+            this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.Size = new System.Drawing.Size(386, 70);
@@ -246,6 +250,16 @@
             this.btLoadModel.Text = "Load model...";
             this.btLoadModel.UseVisualStyleBackColor = true;
             this.btLoadModel.Click += new System.EventHandler(this.btLoadModel_Click);
+            // 
+            // btUpdateReports
+            // 
+            this.btUpdateReports.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.btUpdateReports.Name = "btUpdateReports";
+            this.btUpdateReports.Size = new System.Drawing.Size(380, 28);
+            this.btUpdateReports.TabIndex = 4;
+            this.btUpdateReports.Text = "Update report dates from SEC";
+            this.btUpdateReports.UseVisualStyleBackColor = true;
+            this.btUpdateReports.Click += new System.EventHandler(this.btUpdateReports_Click);
             // 
             // tlpRight
             // 
@@ -425,6 +439,7 @@
         private System.Windows.Forms.Button btScan;
         private System.Windows.Forms.Button btSaveModel;
         private System.Windows.Forms.Button btLoadModel;
+        private System.Windows.Forms.Button btUpdateReports;
         private System.Windows.Forms.TableLayoutPanel tlpRight;
         private System.Windows.Forms.TableLayoutPanel tlpTop;
         private System.Windows.Forms.Label lbReadout;
