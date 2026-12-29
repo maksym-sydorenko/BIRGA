@@ -31,6 +31,11 @@ namespace Birga
             public DateTime? Report;
         }
 
+        /// <summary>
+        /// The last trained model is kept here
+        /// </summary>
+        private static string _autoSavePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BIRGA");
+
         private readonly FolderBrowserDialog _chartsDialog = new FolderBrowserDialog { Description = "Folder with csv charts" };
         private readonly FolderBrowserDialog _modelDialog = new FolderBrowserDialog { Description = "Folder of the model" };
         private readonly Model _model = new Model();
@@ -155,7 +160,8 @@ namespace Birga
                 log("Training...");
                 _model.ModelTrain(LoadCharts(files, log).Select(c => c.Value).ToList(), log);
                 _isModelSaved = false;
-                log("Training is finished. Use Save model to keep the result.");
+                log("Training is finished.");
+                AutoSaveModel(log);
             });
         }
 
@@ -170,12 +176,7 @@ namespace Birga
             {
                 if (_modelDialog.ShowDialog() == DialogResult.OK)
                 {
-                    _model.ModelSave(_modelDialog.SelectedPath);
-                    _isModelSaved = true;
-                    Properties.Settings.Default.ModelPath = _modelDialog.SelectedPath;
-                    Properties.Settings.Default.Save();
-                    Log("Model is saved to " + _modelDialog.SelectedPath);
-                    UpdateState();
+                    SaveModel(_modelDialog.SelectedPath);
                 }
             }
             catch (Exception ex)
@@ -385,6 +386,41 @@ namespace Birga
             {
                 OpenSelectedOrFirst();
             }
+        }
+
+        /// <summary>
+        /// Keep the trained model for the next start. Runs on a worker thread: must not touch UI
+        /// </summary>
+        private void AutoSaveModel(Action<string> log)
+        {
+            try
+            {
+                Directory.CreateDirectory(_autoSavePath);
+                _model.ModelSave(_autoSavePath);
+                Properties.Settings.Default.ModelPath = _autoSavePath;
+                Properties.Settings.Default.Save();
+                _isModelSaved = true;
+                log("Model is saved to " + _autoSavePath);
+            }
+            catch (Exception ex)
+            {
+                // The model is still in memory and can be saved to another folder
+                log("The model is not saved: " + ex.Message + " Use Save model to keep it.");
+            }
+        }
+
+        private void SaveModel(string path)
+        {
+            _model.ModelSave(path);
+            if (!_isModelSaved)
+            {
+                // Otherwise it is only a copy and the next start uses the same model as before
+                Properties.Settings.Default.ModelPath = path;
+                Properties.Settings.Default.Save();
+                _isModelSaved = true;
+            }
+            Log("Model is saved to " + path);
+            UpdateState();
         }
 
         private void LoadModel(string path)

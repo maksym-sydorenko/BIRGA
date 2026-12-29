@@ -50,7 +50,8 @@ GitHub Actions builds the setup on every push to `main`: open the latest run on 
 2. **Update report dates from SEC**. This is optional, but it makes signals noticeably more accurate. The first time takes several minutes for hundreds of stocks.
 3. **Train model**. The app then scans all charts by itself.
 4. Click a stock to see its chart. Signals are highlighted in the list.
-5. **Save model...** to keep the model for the next start.
+
+The model is saved after training to `%LOCALAPPDATA%\BIRGA` and loaded on the next start. The next training replaces it. Use **Save model...** to keep a copy in another folder and **Load model...** to return to it.
 
 Use **Scan** after you update the CSV files, and update the report dates about once a quarter.
 

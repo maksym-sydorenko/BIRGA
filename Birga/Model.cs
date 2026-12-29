@@ -166,7 +166,10 @@ namespace Birga
             {
                 DataViewSchema schema = _context.Data.LoadFromEnumerable(new Row[0]).Schema;
                 _context.Model.Save(_model, schema, stream);
-                using (BinaryWriter writer = new BinaryWriter(File.Create(Path.Combine(path, FileName))))
+                string file = Path.Combine(path, FileName);
+                string temporary = file + ".tmp";
+                // Write to another file first, so a failure does not damage the existing model
+                using (BinaryWriter writer = new BinaryWriter(File.Create(temporary)))
                 {
                     writer.Write(FileHeader);
                     writer.Write(Threshold);
@@ -175,6 +178,8 @@ namespace Birga
                     writer.Write((int)stream.Length);
                     writer.Write(stream.ToArray());
                 }
+                File.Copy(temporary, file, true);
+                File.Delete(temporary);
             }
         }
 
