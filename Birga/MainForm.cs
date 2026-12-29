@@ -37,8 +37,12 @@ namespace Birga
         /// </summary>
         private static string _autoSavePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BIRGA", "Models");
 
+        /// <summary>
+        /// Crypto prices are downloaded here
+        /// </summary>
+        private static string _cryptoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "BIRGA", "Crypto");
+
         private readonly FolderBrowserDialog _chartsDialog = new FolderBrowserDialog { Description = "Folder with csv charts" };
-        private readonly FolderBrowserDialog _cryptoDialog = new FolderBrowserDialog { Description = "Empty folder for crypto prices, or the one used before" };
         private readonly FolderBrowserDialog _modelDialog = new FolderBrowserDialog { Description = "Folder of the model" };
         private readonly Model _model = new Model();
         private readonly DataTable _table = new DataTable();
@@ -148,6 +152,11 @@ namespace Birga
 
         private async void btTrainModel_Click(object sender, EventArgs e)
         {
+            await Train();
+        }
+
+        private async Task Train()
+        {
             await Run((files, log) =>
             {
                 log("Training...");
@@ -213,16 +222,8 @@ namespace Birga
         {
             try
             {
-                string folder = _path;
-                if (!BinancePrices.IsCryptoFolder(folder))
-                {
-                    if (_cryptoDialog.ShowDialog() != DialogResult.OK)
-                    {
-                        return;
-                    }
-                    folder = _cryptoDialog.SelectedPath;
-                }
-                await UpdateCrypto(folder);
+                // The folder with prices could be moved and opened from another place
+                await UpdateCrypto(BinancePrices.IsCryptoFolder(_path) ? _path : _cryptoPath);
             }
             catch (Exception ex)
             {
@@ -436,12 +437,17 @@ namespace Birga
         {
             bool isDone = await RunInBackground(log =>
             {
-                log("Downloading crypto prices. The first time it takes several minutes...");
+                log("Downloading crypto prices to " + folder + ". The first time it takes several minutes...");
+                Directory.CreateDirectory(folder);
                 BinancePrices.Update(folder, log, percent => _progress = percent);
             });
             if (isDone)
             {
                 await OpenFolder(folder);
+                if (!_model.IsReady && _table.Rows.Count > 0)
+                {
+                    await Train(); // so the first download is enough to start
+                }
             }
         }
 

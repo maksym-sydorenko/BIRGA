@@ -1,4 +1,4 @@
-BIRGA scans daily stock charts and points out stocks that may soon make a move that is unusually large for them. It can also download and scan crypto. It does not predict the direction.
+BIRGA scans daily stock charts and points out stocks that may soon make a move that is unusually large for them. It can also scan crypto: one button downloads the prices and trains a model. It does not predict the direction.
 
 **Files**
 

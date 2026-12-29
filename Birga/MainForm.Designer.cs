@@ -283,7 +283,7 @@
             this.btUpdateCrypto.Name = "btUpdateCrypto";
             this.btUpdateCrypto.Size = new System.Drawing.Size(187, 28);
             this.btUpdateCrypto.TabIndex = 6;
-            this.btUpdateCrypto.Text = "Update crypto prices from Binance...";
+            this.btUpdateCrypto.Text = "Download crypto prices from Binance";
             this.btUpdateCrypto.UseVisualStyleBackColor = true;
             this.btUpdateCrypto.Click += new System.EventHandler(this.btUpdateCrypto_Click);
             // 

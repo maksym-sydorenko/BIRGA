@@ -60,7 +60,7 @@ namespace Birga
         {
             if (!IsCryptoFolder(folder) && Directory.EnumerateFiles(folder, "*.csv").Any())
             {
-                throw new InvalidOperationException("The folder has other charts. Choose an empty folder for crypto prices.");
+                throw new InvalidOperationException("Crypto prices are not saved to " + folder + ", because it has other charts.");
             }
 
             var handler = new HttpClientHandler
