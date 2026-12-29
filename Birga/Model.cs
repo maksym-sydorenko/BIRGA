@@ -9,13 +9,13 @@ using System.Linq;
 namespace Birga
 {
     /// <summary>
-    /// Estimates how likely a strong move is after a bar. It does not know the direction of the move
+    /// Estimates how likely a move unusual for the stock is after a bar. It does not know the direction of the move
     /// </summary>
     internal class Model
     {
         private const double SelectedPart = 0.10; // bars with the best scores are treated as signals
         private const string FileName = "birga-scanner.bin";
-        private const string FileHeader = "BIRGA-LGBM-1";
+        private const string FileHeader = "BIRGA-LGBM-2";
 
         private class Row
         {
@@ -46,6 +46,11 @@ namespace Birga
         public float Threshold { get; private set; }
 
         /// <summary>
+        /// Share of bars followed by an unusual move
+        /// </summary>
+        public float UsualProbability { get; private set; }
+
+        /// <summary>
         /// Bars before this date were used to build the model, so its signals there look better than they are
         /// </summary>
         public DateTime SeenUntil { get; private set; }
@@ -58,17 +63,17 @@ namespace Birga
         public void ModelTrain(IList<ChartData> charts, Action<string> log)
         {
             TrainingData data = TrainingData.Build(charts);
-            log(string.Format("Strong move: close changes by {0:P0} or more, up or down, in {1} bars",
-                TrainingData.StrongMove, TrainingData.HorizonBars));
+            log(string.Format("Unusual move: in {0} bars the close changes {1} times more than usual for the stock, up or down",
+                TrainingData.HorizonBars, TrainingData.UnusualSize));
             LogSet(log, "Train", data.Train);
             LogSet(log, string.Format("Validation from {0:yyyy-MM-dd}", data.ValidationStart), data.Validation);
             LogSet(log, string.Format("Test from {0:yyyy-MM-dd}", data.TestStart), data.Test);
             foreach (List<Sample> set in new[] { data.Train, data.Validation, data.Test })
             {
-                int positives = set.Count(s => s.IsStrongMove);
+                int positives = set.Count(s => s.IsUnusualMove);
                 if (positives == 0 || positives == set.Count)
                 {
-                    throw new InvalidOperationException("Not enough data: every period needs bars with and without strong moves. Load more charts.");
+                    throw new InvalidOperationException("Not enough data: every period needs bars with and without unusual moves. Load more charts.");
                 }
             }
 
@@ -83,43 +88,44 @@ namespace Birga
                 Booster = new GradientBooster.Options { SubsampleFraction = 0.7, SubsampleFrequency = 1, FeatureFraction = 0.7 }
             };
             IDataView rows = _context.Data.LoadFromEnumerable(
-                data.Train.Select(s => new Row { Features = s.Features, Label = s.IsStrongMove }));
+                data.Train.Select(s => new Row { Features = s.Features, Label = s.IsUnusualMove }));
             ITransformer model = _context.BinaryClassification.Trainers.LightGbm(options).Fit(_context.Data.Cache(rows));
 
             float threshold = Metrics.TopThreshold(Predict(model, data.Validation.Select(s => s.Features)), SelectedPart);
-            float volatilityThreshold = Metrics.TopThreshold(data.Validation.Select(s => s.Volatility).ToArray(), SelectedPart);
+            float volatilityThreshold = Metrics.TopThreshold(data.Validation.Select(s => s.RelativeVolatility).ToArray(), SelectedPart);
             log("Results on test data the model has not seen:");
             LogResult(log, "all bars", data.Test, null, 0);
             LogResult(log, "model", data.Test, Predict(model, data.Test.Select(s => s.Features)), threshold);
-            LogResult(log, "volatility only", data.Test, data.Test.Select(s => s.Volatility).ToArray(), volatilityThreshold);
+            LogResult(log, "volatility rule", data.Test, data.Test.Select(s => s.RelativeVolatility).ToArray(), volatilityThreshold);
 
             _model = model;
             Threshold = threshold;
+            UsualProbability = (float)data.Validation.Count(s => s.IsUnusualMove) / data.Validation.Count;
             SeenUntil = data.TestStart;
         }
 
         private static void LogSet(Action<string> log, string name, List<Sample> set)
         {
-            log(string.Format("{0}: {1} bars, {2} before strong moves", name, set.Count, set.Count(s => s.IsStrongMove)));
+            log(string.Format("{0}: {1} bars, {2} before unusual moves", name, set.Count, set.Count(s => s.IsUnusualMove)));
         }
 
         private static void LogResult(Action<string> log, string name, List<Sample> set, float[] scores, float threshold)
         {
             List<Sample> selected = set.Where((s, i) => scores == null || scores[i] >= threshold).ToList();
-            string auc = scores == null ? "" : string.Format("AUC {0:F3}, ", Metrics.Auc(scores, set.Select(s => s.IsStrongMove).ToArray()));
+            string auc = scores == null ? "" : string.Format("AUC {0:F3}, ", Metrics.Auc(scores, set.Select(s => s.IsUnusualMove).ToArray()));
             if (selected.Count == 0)
             {
                 log(string.Format("  {0}: {1}nothing is selected", name, auc));
                 return;
             }
-            log(string.Format("  {0}: {1}{2} bars, strong move {3:P1} (up {4:P1}, down {5:P1})", name, auc, selected.Count,
-                (double)selected.Count(s => s.IsStrongMove) / selected.Count,
-                (double)selected.Count(s => s.IsStrongMove && s.Growth > 0) / selected.Count,
-                (double)selected.Count(s => s.IsStrongMove && s.Growth < 0) / selected.Count));
+            log(string.Format("  {0}: {1}{2} bars, unusual move {3:P1} (up {4:P1}, down {5:P1})", name, auc, selected.Count,
+                (double)selected.Count(s => s.IsUnusualMove) / selected.Count,
+                (double)selected.Count(s => s.IsUnusualMove && s.Move > 0) / selected.Count,
+                (double)selected.Count(s => s.IsUnusualMove && s.Move < 0) / selected.Count));
         }
 
         /// <summary>
-        /// Probability of a strong move after each bar, NaN where history is too short
+        /// Probability of an unusual move after each bar, NaN where history is too short
         /// </summary>
         /// <param name="chart">chart</param>
         /// <param name="firstBar">bars before this one are not calculated</param>
@@ -130,12 +136,15 @@ namespace Birga
                 throw new InvalidOperationException("There is no model. Load or train a model first.");
             }
             float[] result = Enumerable.Repeat(float.NaN, chart.Times.Count).ToArray();
-            int first = Math.Max(firstBar, FeatureBuilder.MinBars);
-            if (first < result.Length)
+            FeatureBuilder builder = new FeatureBuilder(chart);
+            int[] bars = Enumerable.Range(firstBar, result.Length - firstBar).Where(builder.CanBuild).ToArray();
+            if (bars.Length > 0)
             {
-                FeatureBuilder builder = new FeatureBuilder(chart);
-                float[] scores = Predict(_model, Enumerable.Range(first, result.Length - first).Select(builder.Build));
-                scores.CopyTo(result, first);
+                float[] scores = Predict(_model, bars.Select(builder.Build));
+                for (int i = 0; i < bars.Length; ++i)
+                {
+                    result[bars[i]] = scores[i];
+                }
             }
             return result;
         }
@@ -161,6 +170,7 @@ namespace Birga
                 {
                     writer.Write(FileHeader);
                     writer.Write(Threshold);
+                    writer.Write(UsualProbability);
                     writer.Write(SeenUntil.Ticks);
                     writer.Write((int)stream.Length);
                     writer.Write(stream.ToArray());
@@ -179,15 +189,17 @@ namespace Birga
             {
                 if (reader.ReadString() != FileHeader)
                 {
-                    throw new InvalidDataException("Unknown model file format.");
+                    throw new InvalidDataException("The model was made by another version of the program. Train a new one.");
                 }
                 float threshold = reader.ReadSingle();
+                float usualProbability = reader.ReadSingle();
                 DateTime seenUntil = new DateTime(reader.ReadInt64());
                 byte[] content = reader.ReadBytes(reader.ReadInt32());
 
                 DataViewSchema schema;
                 _model = _context.Model.Load(new MemoryStream(content), out schema);
                 Threshold = threshold;
+                UsualProbability = usualProbability;
                 SeenUntil = seenUntil;
             }
         }

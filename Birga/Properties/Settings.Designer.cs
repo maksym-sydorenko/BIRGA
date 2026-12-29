@@ -26,5 +26,35 @@ namespace Birga.Properties
                 return defaultInstance;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ChartsPath
+        {
+            get
+            {
+                return ((string)(this["ChartsPath"]));
+            }
+            set
+            {
+                this["ChartsPath"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ModelPath
+        {
+            get
+            {
+                return ((string)(this["ModelPath"]));
+            }
+            set
+            {
+                this["ModelPath"] = value;
+            }
+        }
     }
 }

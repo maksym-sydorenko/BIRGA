@@ -1,8 +1,7 @@
 ﻿using ScottPlot;
-using ScottPlot.Plottables;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Data;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,24 +10,43 @@ using System.Windows.Forms;
 namespace Birga
 {
     /// <summary>
-    /// Main form
+    /// Main form: list of charts with scan results, chart of the selected one and model controls
     /// </summary>
     public partial class MainForm : Form
     {
+        private const string ColumnName = "Stock";
+        private const string ColumnDate = "Last bar";
+        private const string ColumnProbability = "Probability";
+        private const string ColumnRatio = "Vs usual";
+        private const string ColumnMove = "Move";
+        private const string ColumnSignal = "Signal";
+
+        private class ScanResult
+        {
+            public string Name;
+            public DateTime Date;
+            public float Probability;
+            public double Move;
+        }
+
+        private readonly FolderBrowserDialog _chartsDialog = new FolderBrowserDialog { Description = "Folder with csv charts" };
+        private readonly FolderBrowserDialog _modelDialog = new FolderBrowserDialog { Description = "Folder of the model" };
+        private readonly Model _model = new Model();
+        private readonly DataTable _table = new DataTable();
+        private readonly System.Drawing.Font _signalFont;
+
         private string _path = "";
         private volatile int _progress = 0;
-        private FolderBrowserDialog _folderBrowserDialog =  new FolderBrowserDialog();
-        private List<OHLC> _prices = null;
-        private List<double> _values = null;
-        private List<DateTime> _times = null;
-        private string _selectedCompany = "";
-        private Model _model = new Model();
+        private bool _isBusy = false;
+        private bool _isModelSaved = false;
+        private bool _isListUpdating = false;
+
+        private string _chartName = null;
         private ChartData _chart = null;
-        private float[] _scores = null; // of the current chart, null when there are no signals to show
-        private AxisSpanUnderMouse _spanBeingDragged = null;
-        DataSelectForm _dataSelectForm = new DataSelectForm();
-        ScottPlot.Plottables.Crosshair CH;
-        ScottPlot.Plottables.HorizontalSpan HS;
+        private double[] _dates = null;
+        private float[] _scores = null; // of the current chart, null when there is no model
+        private ScottPlot.Plottables.Crosshair _crosshair = null;
+
         /// <summary>
         /// Constructor
         /// </summary>
@@ -38,142 +56,67 @@ namespace Birga
             using (Stream icon = typeof(MainForm).Assembly.GetManifestResourceStream("Birga.icon.ico"))
             {
                 Icon = new System.Drawing.Icon(icon);
-                _dataSelectForm.Icon = Icon;
             }
-            _dataSelectForm.OnPointsCountChanged += _dataSelectForm_OnPointsCountChanged;
-            pbLoadChart.Maximum = 100;
-            pbLoadChart.Minimum = 0;
+            _signalFont = new System.Drawing.Font(dgvCharts.Font, System.Drawing.FontStyle.Bold);
 
-            CH = fpCharts.Plot.Add.Crosshair(0, 0);
-            CH.TextColor = Colors.White;
-            CH.TextBackgroundColor = CH.HorizontalLine.Color;
-
-            HS = fpCharts.Plot.Add.HorizontalSpan(0, 0);
-            HS.IsDraggable = true;
-            HS.IsResizable = true;
+            _table.Columns.Add(ColumnName, typeof(string));
+            _table.Columns.Add(ColumnDate, typeof(DateTime));
+            _table.Columns.Add(ColumnProbability, typeof(float));
+            _table.Columns.Add(ColumnRatio, typeof(float));
+            _table.Columns.Add(ColumnMove, typeof(double));
+            _table.Columns.Add(ColumnSignal, typeof(bool));
+            _table.DefaultView.Sort = "[" + ColumnName + "]";
+            dgvCharts.DataSource = _table.DefaultView;
+            foreach (DataGridViewColumn column in dgvCharts.Columns)
+            {
+                column.SortMode = DataGridViewColumnSortMode.Programmatic;
+            }
+            dgvCharts.Columns[ColumnDate].DefaultCellStyle.Format = "yyyy-MM-dd";
+            dgvCharts.Columns[ColumnProbability].DefaultCellStyle.Format = "P0";
+            dgvCharts.Columns[ColumnRatio].DefaultCellStyle.Format = "x0.0";
+            dgvCharts.Columns[ColumnMove].DefaultCellStyle.Format = "±0%";
+            dgvCharts.Columns[ColumnSignal].Visible = false;
+            dgvCharts.Columns[ColumnProbability].ToolTipText = string.Format("Probability of an unusual move in {0} bars, up or down", TrainingData.HorizonBars);
+            dgvCharts.Columns[ColumnRatio].ToolTipText = "How many times the probability is higher than for an average bar";
+            dgvCharts.Columns[ColumnMove].ToolTipText = "Size of a move that is unusual for this stock";
 
             fpCharts.Menu?.Clear();
-
-            fpCharts.Menu?.Add("Add Positive Template", (plot) => AddTemplate(true));
-
-            fpCharts.Menu?.Add("Add Negative Template", (plot) => AddTemplate(false));
-
-            fpCharts.Menu?.Add("Auto Scale", (plot) =>
+            fpCharts.Menu?.Add("Last year", plot => ShowPeriod(1));
+            fpCharts.Menu?.Add("Last 3 years", plot => ShowPeriod(3));
+            fpCharts.Menu?.Add("All history", plot => ShowPeriod(0));
+            // The scale goes below zero to make room for volume, but there are no such prices
+            fpCharts.Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic
             {
-                plot.Axes.AutoScale();
-                plot.PlotControl?.Refresh();
-            });
-
-            fpCharts.MouseMove += (s, e) =>
-            {
-                try
-                {
-                    Pixel mousePixel = new Pixel(e.X, e.Y);
-                    Coordinates mouseCoordinates = fpCharts.Plot.GetCoordinates(mousePixel);
-                    CH.Position = mouseCoordinates;
-                    CH.VerticalLine.Text = $"{(DateTime.FromOADate(mouseCoordinates.X)).ToString("yyyy-MM-dd")}";
-                    CH.HorizontalLine.IsVisible = false;
-
-                    if (_spanBeingDragged != null)
-                    {
-                        Coordinates mouseNow = fpCharts.Plot.GetCoordinates(e.X, e.Y);
-                        _spanBeingDragged.DragTo(mouseNow);
-                    }
-                    else
-                    {
-                        var spanUnderMouse = GetSpanUnderMouse(e.X, e.Y);
-                        if (spanUnderMouse is null) Cursor = Cursors.Default;
-                        else if (spanUnderMouse.IsMoving) Cursor = Cursors.SizeAll;
-                    }
-                    fpCharts.Refresh();
-                }
-                catch
-                {
-                }
+                LabelFormatter = value => value < 0 ? "" : value.ToString("#,0.####")
             };
-
-            fpCharts.MouseDown += (s, e) =>
-            {
-                if (e.Button == MouseButtons.Right)
-                {
-                    return;
-                }
-                var span = GetSpanUnderMouse(e.X, e.Y);
-                if (span != null)
-                {
-                    _spanBeingDragged = span;
-                    fpCharts.UserInputProcessor.Disable();
-                }
-            };
-
-            fpCharts.MouseUp += (s, e) =>
-            {
-                if (e.Button == MouseButtons.Right)
-                {
-                    return;
-                }
-                if (_spanBeingDragged != null)
-                {
-                    _spanBeingDragged = null;
-                    SnapSpanToBars();
-                    fpCharts.UserInputProcessor.Enable();
-                }
-                fpCharts.Refresh();
-            };
-
-        }
-
-        private void _dataSelectForm_OnPointsCountChanged(object sender, int pointsCnt)
-        {
-            try
-            {
-                RenderChart();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        private void LoadCharts(string path)
-        {
-            string [] files = Directory.GetFiles(path);
-            lbxCharts.Items.Clear();
-            foreach (string file in files)
-            {
-                if (Path.GetExtension(file) == ".csv")
-                {
-                    long length = new System.IO.FileInfo(file).Length;
-                    if (length > 1024 )
-                    {
-                        lbxCharts.Items.Add(Path.GetFileName(file));
-                    }
-                }
-            }
+            UpdateState();
         }
 
         #region UI events
-        private void mainForm_Load(object sender, EventArgs e)
+        private async void MainForm_Shown(object sender, EventArgs e)
         {
             try
             {
-                this.WindowState = FormWindowState.Maximized;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        private void btLoadCharts_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                if(_folderBrowserDialog.ShowDialog() == DialogResult.OK)
+                string modelPath = Properties.Settings.Default.ModelPath;
+                if (!string.IsNullOrEmpty(modelPath))
                 {
-                    _path = _folderBrowserDialog.SelectedPath;
-                    this.Text = "Birga: " + _path;
-                    LoadCharts(_path);
+                    try
+                    {
+                        LoadModel(modelPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("The last model is not loaded: " + ex.Message);
+                    }
+                }
+                string chartsPath = Properties.Settings.Default.ChartsPath;
+                if (Directory.Exists(chartsPath))
+                {
+                    await OpenFolder(chartsPath);
+                }
+                else
+                {
+                    Log("Open a folder with csv charts to start.");
                 }
             }
             catch (Exception ex)
@@ -182,52 +125,15 @@ namespace Birga
             }
         }
 
-        private async void lbxCharts_SelectedIndexChanged(object sender, EventArgs e)
+        private async void btOpenFolder_Click(object sender, EventArgs e)
         {
             try
             {
-                if (lbxCharts.SelectedItem == null)
+                _chartsDialog.SelectedPath = _path;
+                if (_chartsDialog.ShowDialog() == DialogResult.OK)
                 {
-                    return;
+                    await OpenFolder(_chartsDialog.SelectedPath);
                 }
-                string path = Path.Combine(_path, lbxCharts.SelectedItem.ToString());
-                _progress = 0;
-                pbLoadChart.Value = 0;
-                lbxCharts.Enabled = false;
-                lbxCharts.Cursor = Cursors.WaitCursor;
-                renderTimer.Enabled = true;
-
-                ChartData data = await Task.Run(() => ChartData.Load(path, percent => _progress = percent));
-
-                _prices = data.Prices;
-                _values = data.Values;
-                _times = data.Times;
-                _selectedCompany = fpCharts.Plot.Axes.Title.Label.Text = Path.GetFileName(path);
-                if (data.SkippedLines > 0)
-                {
-                    Log(string.Format("{0}: skipped {1} invalid line(s)", _selectedCompany, data.SkippedLines));
-                }
-                _chart = data;
-                UpdateSignals();
-                RenderChart();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-            finally
-            {
-                renderTimer.Enabled = false;
-                pbLoadChart.Value = _progress;
-                lbxCharts.Enabled = true;
-                lbxCharts.Cursor = Cursors.Arrow;
-            }
-        }
-
-        private void trbPointsTemplate_Scroll(object sender, EventArgs e)
-        {
-            try
-            {
             }
             catch (Exception ex)
             {
@@ -235,70 +141,34 @@ namespace Birga
             }
         }
 
-        private void btTrainModel_Click(object sender, EventArgs e)
+        private async void btTrainModel_Click(object sender, EventArgs e)
         {
-            RunOnCharts((files, log) =>
+            await Run((files, log) =>
             {
-                List<ChartData> charts = LoadCharts(files, log).Select(c => c.Value).ToList();
                 log("Training...");
-                _model.ModelTrain(charts, log);
-                log("Training is finished. Use Save Model to keep the result.");
+                _model.ModelTrain(LoadCharts(files, log).Select(c => c.Value).ToList(), log);
+                _isModelSaved = false;
+                log("Training is finished. Use Save model to keep the result.");
             });
         }
 
-        /// <summary>
-        /// Run a long action for all charts of the list on a worker thread
-        /// </summary>
-        /// <param name="action">gets chart files and a log; must not touch UI</param>
-        private async void RunOnCharts(Action<string[], Action<string>> action)
+        private async void btScan_Click(object sender, EventArgs e)
         {
-            string[] files = lbxCharts.Items.Cast<string>().Select(name => Path.Combine(_path, name)).ToArray();
-            if (files.Length == 0)
-            {
-                MessageBox.Show("Load charts first.");
-                return;
-            }
-
-            // Created on the UI thread, so its handler runs there too
-            IProgress<string> log = new Progress<string>(Log);
-            try
-            {
-                SetBusy(true);
-                await Task.Run(() => action(files, log.Report));
-                UpdateSignals();
-                RenderChart();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-            finally
-            {
-                SetBusy(false);
-            }
-        }
-
-        private void SetBusy(bool isBusy)
-        {
-            _progress = 0;
-            pbLoadChart.Value = 0;
-            renderTimer.Enabled = isBusy;
-            btTrainModel.Enabled = !isBusy;
-            btSaveModel.Enabled = !isBusy;
-            btLoadModel.Enabled = !isBusy;
-            btLoadCharts.Enabled = !isBusy;
-            btStartDetection.Enabled = !isBusy;
-            lbxCharts.Enabled = !isBusy;
+            await Run(null);
         }
 
         private void btSaveModel_Click(object sender, EventArgs e)
         {
             try
             {
-                if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
+                if (_modelDialog.ShowDialog() == DialogResult.OK)
                 {
-                    _model.ModelSave(_folderBrowserDialog.SelectedPath);
-                    Log("Model is saved to " + _folderBrowserDialog.SelectedPath);
+                    _model.ModelSave(_modelDialog.SelectedPath);
+                    _isModelSaved = true;
+                    Properties.Settings.Default.ModelPath = _modelDialog.SelectedPath;
+                    Properties.Settings.Default.Save();
+                    Log("Model is saved to " + _modelDialog.SelectedPath);
+                    UpdateState();
                 }
             }
             catch (Exception ex)
@@ -307,16 +177,17 @@ namespace Birga
             }
         }
 
-        private void btLoadModel_Click(object sender, EventArgs e)
+        private async void btLoadModel_Click(object sender, EventArgs e)
         {
             try
             {
-                if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
+                if (_modelDialog.ShowDialog() == DialogResult.OK)
                 {
-                    _model.ModelLoad(_folderBrowserDialog.SelectedPath);
-                    Log(string.Format("Model is loaded. It was built on data before {0:yyyy-MM-dd}", _model.SeenUntil));
-                    UpdateSignals();
-                    RenderChart();
+                    LoadModel(_modelDialog.SelectedPath);
+                    if (_table.Rows.Count > 0)
+                    {
+                        await Run(null);
+                    }
                 }
             }
             catch (Exception ex)
@@ -325,102 +196,432 @@ namespace Birga
             }
         }
 
-        private void btStartDetection_Click(object sender, EventArgs e)
+        private void btYear_Click(object sender, EventArgs e)
         {
-            if (!_model.IsReady)
+            ShowPeriod(1);
+        }
+
+        private void btThreeYears_Click(object sender, EventArgs e)
+        {
+            ShowPeriod(3);
+        }
+
+        private void btAll_Click(object sender, EventArgs e)
+        {
+            ShowPeriod(0);
+        }
+
+        private void filter_Changed(object sender, EventArgs e)
+        {
+            ApplyFilter();
+        }
+
+        private void dgvCharts_ColumnHeaderMouseClick(object sender, DataGridViewCellMouseEventArgs e)
+        {
+            string column = dgvCharts.Columns[e.ColumnIndex].Name;
+            string ascending = "[" + column + "]";
+            string descending = ascending + " DESC";
+            string current = _table.DefaultView.Sort;
+            // Names start from A, numbers from the highest
+            string first = column == ColumnName ? ascending : descending;
+            string second = column == ColumnName ? descending : ascending;
+            SortList(current == first ? second : first);
+        }
+
+        private void dgvCharts_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            DataRowView row = dgvCharts.Rows[e.RowIndex].DataBoundItem as DataRowView;
+            if (row != null && row[ColumnSignal] is bool && (bool)row[ColumnSignal])
             {
-                MessageBox.Show("There is no model. Load or train a model first.");
+                e.CellStyle.Font = _signalFont;
+                e.CellStyle.BackColor = System.Drawing.Color.FromArgb(255, 243, 220);
+            }
+        }
+
+        private void dgvCharts_SelectionChanged(object sender, EventArgs e)
+        {
+            if (_isListUpdating || _isBusy || dgvCharts.SelectedRows.Count == 0)
+            {
                 return;
             }
-            RunOnCharts(ScanTask);
-        }
-
-        private void ntPointsSelection_Click(object sender, EventArgs e)
-        {
-            try
+            string name = (string)dgvCharts.SelectedRows[0].Cells[ColumnName].Value;
+            if (name != _chartName)
             {
-                if (!_dataSelectForm.Visible)
-                {
-                    _dataSelectForm.Show(this);
-                }
-            }
-            catch(Exception ex)
-            {
-                MessageBox.Show(ex.Message);
+                OpenChart(name);
             }
         }
 
-        private void btClearLog_Click(object sender, EventArgs e)
+        private void fpCharts_MouseMove(object sender, MouseEventArgs e)
         {
-            try
+            if (_chart == null || _crosshair == null)
             {
-                rtbLog.Clear();
+                return;
             }
-            catch (Exception ex)
+            Coordinates mouse = fpCharts.Plot.GetCoordinates(new Pixel(e.X, e.Y));
+            int bar = FindBar(mouse.X);
+            _crosshair.IsVisible = true;
+            _crosshair.Position = new Coordinates(_dates[bar], mouse.Y);
+            _crosshair.VerticalLine.Text = _chart.Times[bar].ToString("yyyy-MM-dd");
+            _crosshair.HorizontalLine.Text = mouse.Y.ToString("N2");
+            ShowReadout(bar);
+            fpCharts.Refresh();
+        }
+
+        private void fpCharts_MouseLeave(object sender, EventArgs e)
+        {
+            if (_chart == null || _crosshair == null)
             {
-                MessageBox.Show(ex.Message);
+                return;
             }
+            _crosshair.IsVisible = false;
+            ShowReadout(_dates.Length - 1);
+            fpCharts.Refresh();
+        }
+
+        private void renderTimer_Tick(object sender, EventArgs e)
+        {
+            pbProgress.Value = _progress;
         }
         #endregion
 
-        #region Render
-
-        private void RenderChart()
+        #region State
+        private void Log(string message)
         {
-            var plot = fpCharts.Plot;
-            plot.Clear();
-            if (_values == null || _prices == null || _times == null) { return; }
+            rtbLog.AppendText(message + "\n");
+            rtbLog.ScrollToCaret();
+        }
 
-            CH = fpCharts.Plot.Add.Crosshair(0, 0);
-            CH.TextColor = Colors.White;
-            CH.TextBackgroundColor = CH.HorizontalLine.Color;
-
-            HS = null;
-            if (_times.Count >= _dataSelectForm.PointsCount)
+        private void UpdateState()
+        {
+            bool hasCharts = _table.Rows.Count > 0;
+            btOpenFolder.Enabled = !_isBusy;
+            btTrainModel.Enabled = !_isBusy && hasCharts;
+            btScan.Enabled = !_isBusy && hasCharts && _model.IsReady;
+            btSaveModel.Enabled = !_isBusy && _model.IsReady;
+            btLoadModel.Enabled = !_isBusy;
+            dgvCharts.Enabled = !_isBusy;
+            tlpSearch.Enabled = !_isBusy;
+            pbProgress.Visible = _isBusy;
+            if (_isBusy)
             {
-                HS = fpCharts.Plot.Add.HorizontalSpan(_times[0].ToOADate(), _times[_dataSelectForm.PointsCount - 1].ToOADate());
-                HS.IsDraggable = true;
-                HS.IsResizable = false;
+                lbStatus.Text = "Working...";
+            }
+            else if (!_model.IsReady)
+            {
+                lbStatus.Text = "No model: train a new one or load a saved one";
+            }
+            else
+            {
+                lbStatus.Text = string.Format("Model is ready{0}. Built on data before {1:yyyy-MM-dd}. Signal: probability from {2:P0}, average is {3:P0}",
+                    _isModelSaved ? "" : " (not saved)", _model.SeenUntil, _model.Threshold, _model.UsualProbability);
+            }
+        }
+
+        /// <summary>
+        /// Run a long action on a worker thread and then scan all charts if there is a model
+        /// </summary>
+        /// <param name="action">gets chart files and a log; must not touch UI. Can be null</param>
+        private async Task Run(Action<string[], Action<string>> action)
+        {
+            string[] files = _table.Rows.Cast<DataRow>().Select(row => GetFile((string)row[ColumnName])).ToArray();
+            // Created on the UI thread, so its handler runs there too
+            IProgress<string> log = new Progress<string>(Log);
+            try
+            {
+                _progress = 0;
+                pbProgress.Value = 0;
+                _isBusy = true;
+                renderTimer.Enabled = true;
+                UpdateState();
+                List<ScanResult> results = await Task.Run(() =>
+                {
+                    action?.Invoke(files, log.Report);
+                    return _model.IsReady ? Scan(files, log.Report) : null;
+                });
+                if (results != null)
+                {
+                    ShowResults(results);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
+            finally
+            {
+                _isBusy = false;
+                renderTimer.Enabled = false;
+                UpdateState();
             }
 
-            var ct = plot.Add.Candlestick(_prices);
-            ct.Axes.YAxis = plot.Axes.Left;
-            fpCharts.Plot.Axes.DateTimeTicksBottom();
+            // The model could change, so the current chart needs new signals
+            if (_chartName != null)
+            {
+                UpdateScores();
+                RenderChart(true);
+            }
+            else
+            {
+                OpenSelectedOrFirst();
+            }
+        }
 
-            DateTime[] xs = _times.ToArray();
-            double[] ys = _values.ToArray();
+        private void LoadModel(string path)
+        {
+            _model.ModelLoad(path);
+            _isModelSaved = true;
+            Properties.Settings.Default.ModelPath = path;
+            Properties.Settings.Default.Save();
+            Log("Model is loaded from " + path);
+            UpdateState();
+        }
+        #endregion
 
-            var sc = plot.Add.Scatter(xs, ys, Colors.Aqua);
-            sc.Axes.YAxis = plot.Axes.Right;
-            sc.LegendText = "Value";
+        #region List of charts
+        private string GetFile(string name)
+        {
+            return Path.Combine(_path, name + ".csv");
+        }
 
+        private async Task OpenFolder(string path)
+        {
+            string[] names = Directory.GetFiles(path, "*.csv")
+                .Where(file => string.Equals(Path.GetExtension(file), ".csv", StringComparison.OrdinalIgnoreCase) && new FileInfo(file).Length > 1024)
+                .Select(Path.GetFileNameWithoutExtension)
+                .ToArray();
+
+            _path = path;
+            Text = "Birga: " + path;
+            CloseChart();
+            UpdateList(() =>
+            {
+                _table.Rows.Clear();
+                foreach (string name in names)
+                {
+                    _table.Rows.Add(name);
+                }
+            });
+            UpdateState();
+            Properties.Settings.Default.ChartsPath = path;
+            Properties.Settings.Default.Save();
+
+            if (names.Length == 0)
+            {
+                Log("There are no csv charts in " + path);
+            }
+            else if (_model.IsReady)
+            {
+                await Run(null);
+            }
+            else
+            {
+                OpenSelectedOrFirst();
+            }
+        }
+
+        /// <summary>
+        /// Change the list without opening other charts and keep the current one selected
+        /// </summary>
+        private void UpdateList(Action change)
+        {
+            _isListUpdating = true;
+            try
+            {
+                change();
+                dgvCharts.ClearSelection();
+                foreach (DataGridViewRow row in dgvCharts.Rows)
+                {
+                    if ((string)row.Cells[ColumnName].Value == _chartName)
+                    {
+                        dgvCharts.CurrentCell = row.Cells[ColumnName];
+                        row.Selected = true;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _isListUpdating = false;
+            }
+        }
+
+        private void SortList(string sort)
+        {
+            UpdateList(() => _table.DefaultView.Sort = sort);
+            foreach (DataGridViewColumn column in dgvCharts.Columns)
+            {
+                column.HeaderCell.SortGlyphDirection =
+                    sort == "[" + column.Name + "]" ? SortOrder.Ascending
+                    : sort == "[" + column.Name + "] DESC" ? SortOrder.Descending
+                    : SortOrder.None;
+            }
+        }
+
+        private void ApplyFilter()
+        {
+            List<string> conditions = new List<string>();
+            string text = tbSearch.Text.Trim();
+            if (text != "")
+            {
+                // Special characters of LIKE must be in brackets
+                string pattern = string.Concat(text.Select(c => "[]*%".IndexOf(c) >= 0 ? "[" + c + "]" : c == '\'' ? "''" : c.ToString()));
+                conditions.Add(string.Format("[{0}] LIKE '%{1}%'", ColumnName, pattern));
+            }
+            if (cbSignalsOnly.Checked)
+            {
+                conditions.Add("[" + ColumnSignal + "] = true");
+            }
+            UpdateList(() => _table.DefaultView.RowFilter = string.Join(" AND ", conditions));
+        }
+
+        private void ShowResults(List<ScanResult> results)
+        {
+            Dictionary<string, ScanResult> byName = results.ToDictionary(r => r.Name);
+            UpdateList(() =>
+            {
+                foreach (DataRow row in _table.Rows.Cast<DataRow>().ToArray())
+                {
+                    ScanResult result;
+                    bool isFound = byName.TryGetValue((string)row[ColumnName], out result);
+                    row[ColumnDate] = isFound ? (object)result.Date : DBNull.Value;
+                    row[ColumnProbability] = isFound ? (object)result.Probability : DBNull.Value;
+                    row[ColumnRatio] = isFound ? (object)(result.Probability / _model.UsualProbability) : DBNull.Value;
+                    row[ColumnMove] = isFound ? (object)result.Move : DBNull.Value;
+                    row[ColumnSignal] = isFound && result.Probability >= _model.Threshold;
+                }
+            });
+            SortList("[" + ColumnProbability + "] DESC");
+        }
+
+        private void OpenSelectedOrFirst()
+        {
+            if (dgvCharts.Rows.Count == 0)
+            {
+                return;
+            }
+            DataGridViewRow row = dgvCharts.SelectedRows.Count > 0 ? dgvCharts.SelectedRows[0] : dgvCharts.Rows[0];
+            OpenChart((string)row.Cells[ColumnName].Value);
+            UpdateList(() => { });
+        }
+        #endregion
+
+        #region Chart
+        private void OpenChart(string name)
+        {
+            CloseChart();
+            // Set at once, so a broken chart is reported only when it is selected
+            _chartName = name;
+            try
+            {
+                ChartData chart = ChartData.Load(GetFile(name));
+                if (chart.SkippedLines > 0)
+                {
+                    Log(string.Format("{0}: skipped {1} invalid line(s)", name, chart.SkippedLines));
+                }
+                string problem = chart.Times.Count == 0 ? "there are no bars" : chart.FindProblem();
+                if (problem != null)
+                {
+                    Log(string.Format("{0}: the chart is not shown, {1}", name, problem));
+                    return;
+                }
+                _chart = chart;
+                _dates = chart.Times.Select(t => t.ToOADate()).ToArray();
+                UpdateScores();
+                RenderChart(false);
+            }
+            catch (Exception ex)
+            {
+                Log(string.Format("{0}: {1}", name, ex.Message));
+            }
+        }
+
+        private void CloseChart()
+        {
+            _chartName = null;
+            _chart = null;
+            _dates = null;
+            _scores = null;
+            _crosshair = null;
+            lbReadout.Text = "";
+            fpCharts.Plot.Axes.Rules.Clear();
+            fpCharts.Plot.Clear();
+            fpCharts.Plot.HideLegend();
+            fpCharts.Refresh();
+        }
+
+        private void UpdateScores()
+        {
+            _scores = _chart != null && _model.IsReady ? _model.Score(_chart) : null;
+        }
+
+        private void RenderChart(bool keepPeriod)
+        {
+            if (_chart == null)
+            {
+                return;
+            }
+            var plot = fpCharts.Plot;
+            double left = plot.Axes.Bottom.Min, right = plot.Axes.Bottom.Max;
+            plot.Clear();
+            plot.HideLegend();
+
+            Color volumeColor = Colors.SteelBlue.WithAlpha(0.45);
+            var volume = plot.Add.Bars(_dates.Select((date, i) => new Bar
+            {
+                Position = date,
+                Value = _chart.Values[i],
+                Size = 0.8,
+                FillColor = volumeColor,
+                LineWidth = 0
+            }).ToArray());
+            volume.Axes.YAxis = plot.Axes.Right;
+            plot.Axes.Right.IsVisible = false;
+
+            plot.Add.Candlestick(_chart.Prices);
+            plot.Axes.DateTimeTicksBottom();
             AddSignals();
 
-            fpCharts.Refresh();
+            _crosshair = plot.Add.Crosshair(_dates[_dates.Length - 1], _chart.Prices[_dates.Length - 1].Close);
+            _crosshair.TextColor = Colors.White;
+            _crosshair.LineColor = Colors.Gray;
+            _crosshair.TextBackgroundColor = Colors.Gray;
+            _crosshair.IsVisible = false;
 
+            plot.Axes.Rules.Clear();
+            plot.Axes.Rules.Add(new VisibleRangeRule(_dates,
+                _chart.Prices.Select(p => p.High).ToArray(), _chart.Prices.Select(p => p.Low).ToArray(), _chart.Values.ToArray()));
+
+            ShowReadout(_dates.Length - 1);
+            if (keepPeriod)
+            {
+                plot.Axes.SetLimitsX(left, right);
+                fpCharts.Refresh();
+            }
+            else
+            {
+                ShowPeriod(1);
+            }
         }
 
         /// <summary>
-        /// Calculate signals of the current chart if there is a model
+        /// Show the last years of the chart
         /// </summary>
-        private void UpdateSignals()
+        /// <param name="years">0 to show everything</param>
+        private void ShowPeriod(int years)
         {
-            _scores = null;
-            if (!_model.IsReady || _chart == null)
+            if (_chart == null)
             {
                 return;
             }
-            string problem = _chart.FindProblem();
-            if (problem != null)
-            {
-                Log(string.Format("{0}: no signals, {1}", _selectedCompany, problem));
-                return;
-            }
-            _scores = _model.Score(_chart);
+            double last = _dates[_dates.Length - 1];
+            double first = years == 0 ? _dates[0] : Math.Max(_dates[0], _chart.Times[_dates.Length - 1].AddYears(-years).ToOADate());
+            double space = Math.Max(1, (last - first) * 0.02);
+            fpCharts.Plot.Axes.SetLimitsX(first - space, last + space);
+            fpCharts.Refresh();
         }
 
         /// <summary>
-        /// Mark bars after which a strong move is likely
+        /// Mark bars after which an unusual move is likely
         /// </summary>
         private void AddSignals()
         {
@@ -429,9 +630,12 @@ namespace Birga
                 return;
             }
             int[] signals = Enumerable.Range(0, _scores.Length).Where(i => _scores[i] >= _model.Threshold).ToArray();
-            AddMarkers(signals.Where(i => _times[i] < _model.SeenUntil).ToArray(), Colors.Gray, "Signal in the data used for training");
-            AddMarkers(signals.Where(i => _times[i] >= _model.SeenUntil).ToArray(), Colors.Orange, "Strong move is likely (up or down)");
-            fpCharts.Plot.ShowLegend(Alignment.UpperLeft);
+            AddMarkers(signals.Where(i => _chart.Times[i] < _model.SeenUntil).ToArray(), Colors.Gray, "Signal in the data used for training");
+            AddMarkers(signals.Where(i => _chart.Times[i] >= _model.SeenUntil).ToArray(), Colors.Orange, "Unusual move is likely (up or down)");
+            if (signals.Length > 0)
+            {
+                fpCharts.Plot.ShowLegend(Alignment.UpperLeft, ScottPlot.Orientation.Horizontal);
+            }
         }
 
         private void AddMarkers(int[] bars, Color color, string text)
@@ -440,86 +644,35 @@ namespace Birga
             {
                 return;
             }
-            double[] xs = bars.Select(i => _times[i].ToOADate()).ToArray();
-            double[] ys = bars.Select(i => _prices[i].High * 1.02).ToArray(); // slightly above the bar
-            var markers = fpCharts.Plot.Add.Markers(xs, ys, MarkerShape.FilledTriangleDown, 7, color);
+            double[] xs = bars.Select(i => _dates[i]).ToArray();
+            double[] ys = bars.Select(i => _chart.Prices[i].High * 1.01).ToArray(); // slightly above the bar
+            var markers = fpCharts.Plot.Add.Markers(xs, ys, MarkerShape.FilledTriangleDown, 8, color);
             markers.LegendText = text;
         }
 
-        /// <summary>
-        /// Index of the first bar of the selected window, or -1 if there is no window
-        /// </summary>
-        private int GetWindowStartIndex()
+        private int FindBar(double date)
         {
-            if (HS == null || _times == null || _times.Count < _dataSelectForm.PointsCount)
+            int index = Array.BinarySearch(_dates, date);
+            if (index >= 0)
             {
-                return -1;
+                return index;
             }
-
-            double left = Math.Min(HS.X1, HS.X2);
-            int lastStart = _times.Count - _dataSelectForm.PointsCount;
-            int best = 0;
-            for (int i = 1; i <= lastStart; ++i)
-            {
-                if (Math.Abs(_times[i].ToOADate() - left) < Math.Abs(_times[best].ToOADate() - left))
-                {
-                    best = i;
-                }
-            }
-            return best;
+            int next = ~index;
+            if (next == 0) return 0;
+            if (next == _dates.Length) return _dates.Length - 1;
+            return date - _dates[next - 1] < _dates[next] - date ? next - 1 : next;
         }
 
-        /// <summary>
-        /// Align the window to bars, so it always covers exactly PointsCount of them
-        /// </summary>
-        private void SnapSpanToBars()
+        private void ShowReadout(int bar)
         {
-            int start = GetWindowStartIndex();
-            if (start < 0)
+            OHLC price = _chart.Prices[bar];
+            string text = string.Format("{0}   {1:yyyy-MM-dd}   Open {2:N2}   High {3:N2}   Low {4:N2}   Close {5:N2}   Volume {6:N0}",
+                _chartName, _chart.Times[bar], price.Open, price.High, price.Low, price.Close, _chart.Values[bar]);
+            if (_scores != null && !float.IsNaN(_scores[bar]))
             {
-                return;
+                text += string.Format("   Unusual move {0:P0}", _scores[bar]);
             }
-            HS.X1 = _times[start].ToOADate();
-            HS.X2 = _times[start + _dataSelectForm.PointsCount - 1].ToOADate();
-        }
-
-        /// <summary>
-        /// Add the selected window as a template; the date is the last bar of the window
-        /// </summary>
-        private void AddTemplate(bool isPositive)
-        {
-            int start = GetWindowStartIndex();
-            if (start < 0)
-            {
-                return;
-            }
-            int pointsCount = _dataSelectForm.PointsCount;
-            DateTime lastBar = _times[start + pointsCount - 1];
-            string selection = string.Format("[{0}][{1}][{2}]", _selectedCompany, lastBar.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), pointsCount);
-            _dataSelectForm.AddSelection(selection, isPositive);
-        }
-
-        private AxisSpanUnderMouse GetSpanUnderMouse(float x, float y)
-        {
-            CoordinateRect rect = fpCharts.Plot.GetCoordinateRect(x, y, radius: 10);
-
-            foreach (AxisSpan span in fpCharts.Plot.GetPlottables<AxisSpan>().Reverse())
-            {
-                AxisSpanUnderMouse spanUnderMouse = span.UnderMouse(rect);
-                if (spanUnderMouse != null)
-                    return spanUnderMouse;
-            }
-
-            return null;
-        }
-
-        #endregion
-
-        #region Logging
-        private void Log(string message)
-        {
-            rtbLog.AppendText(message + "\n");
-            rtbLog.ScrollToCaret();
+            lbReadout.Text = text;
         }
         #endregion
 
@@ -531,7 +684,7 @@ namespace Birga
         {
             for (int i = 0; i < files.Length; ++i)
             {
-                string name = Path.GetFileName(files[i]);
+                string name = Path.GetFileNameWithoutExtension(files[i]);
                 ChartData chart = ChartData.Load(files[i]);
                 _progress = (i + 1) * 100 / files.Length;
                 if (chart.SkippedLines > 0)
@@ -549,45 +702,37 @@ namespace Birga
         }
 
         /// <summary>
-        /// Find charts with a signal on the last bar. Runs on a worker thread: must not touch UI
+        /// Estimate the last bar of every chart. Runs on a worker thread: must not touch UI
         /// </summary>
-        private void ScanTask(string[] files, Action<string> log)
+        private List<ScanResult> Scan(string[] files, Action<string> log)
         {
-            const int shownCount = 20;
-            int total = 0;
-            var found = new List<Tuple<string, DateTime, float>>();
+            List<ScanResult> results = new List<ScanResult>();
+            int skipped = 0;
             foreach (var chart in LoadCharts(files, log))
             {
-                ++total;
                 int last = chart.Value.Times.Count - 1;
-                if (last < FeatureBuilder.MinBars)
+                float score = last < 0 ? float.NaN : _model.Score(chart.Value, last)[last];
+                if (float.IsNaN(score))
                 {
+                    ++skipped;
                     continue;
                 }
-                float score = _model.Score(chart.Value, last)[last];
-                if (score >= _model.Threshold)
+                results.Add(new ScanResult
                 {
-                    found.Add(Tuple.Create(chart.Key, chart.Value.Times[last], score));
-                }
+                    Name = chart.Key,
+                    Date = chart.Value.Times[last],
+                    Probability = score,
+                    Move = new FeatureBuilder(chart.Value).UnusualMove(last)
+                });
             }
-
-            log(string.Format("Signals on the last bar: {0} of {1} charts. A move of {2:P0} or more in {3} bars is likely, the direction is unknown",
-                found.Count, total, TrainingData.StrongMove, TrainingData.HorizonBars));
-            foreach (var item in found.OrderByDescending(f => f.Item3).Take(shownCount))
+            log(string.Format("Scan is finished: {0} signals in {1} charts. A signal means a move unusual for the stock is likely in {2} bars, the direction is unknown",
+                results.Count(r => r.Probability >= _model.Threshold), results.Count, TrainingData.HorizonBars));
+            if (skipped > 0)
             {
-                log(string.Format("  {0} {1:yyyy-MM-dd}: {2:P0}", item.Item1, item.Item2, item.Item3));
+                log(string.Format("{0} chart(s) have too short history, {1} bars are needed", skipped, FeatureBuilder.MinBars + 1));
             }
-            if (found.Count > shownCount)
-            {
-                log(string.Format("  ... and {0} more", found.Count - shownCount));
-            }
-        }
-
-        private void renderTimer_Tick(object sender, EventArgs e)
-        {
-            pbLoadChart.Value = _progress;
+            return results;
         }
         #endregion
-
     }
 }

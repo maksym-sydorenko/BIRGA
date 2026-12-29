@@ -81,12 +81,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="ChartData.cs" />
-    <Compile Include="DataSelectForm.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="DataSelectForm.Designer.cs">
-      <DependentUpon>DataSelectForm.cs</DependentUpon>
-    </Compile>
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -96,12 +90,10 @@
     <Compile Include="Model.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="TrainingData.cs" />
+    <Compile Include="VisibleRangeRule.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="ico\icon.ico">
       <LogicalName>Birga.icon.ico</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="DataSelectForm.resx">
-      <DependentUpon>DataSelectForm.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="MainForm.resx">
       <DependentUpon>MainForm.cs</DependentUpon>

@@ -10,21 +10,27 @@ namespace Birga
     internal class FeatureBuilder
     {
         /// <summary>
-        /// Bars needed before the first described one. Longer features are NaN until there is enough history
+        /// Bars needed before the first described one: a year, 10 bars and 50 bars of average volume
         /// </summary>
-        public const int MinBars = 60;
-        public const int FeaturesCount = 27;
+        public const int MinBars = 310;
+        public const int FeaturesCount = 41;
 
-        private static readonly int[] VolatilityPeriods = { 5, 20, 60, 250 };
+        private const int YearBars = 250;
+        private const int AverageVolumeBars = 50;
+
         private static readonly int[] GrowthPeriods = { 1, 2, 5, 10, 20, 60, 120, 250 };
         private static readonly int[] AveragePeriods = { 10, 20, 50, 200 };
         private static readonly int[] RangePeriods = { 20, 60, 250 };
+        // Quarters in bars. Companies report every quarter, so what happened then may repeat soon
+        private static readonly int[] QuarterLags = { 63, 126, 189, 252 };
 
         private readonly double[] _open;
         private readonly double[] _high;
         private readonly double[] _low;
         private readonly double[] _close;
-        private readonly double[] _value;
+        private readonly double[] _volume;
+        private readonly double[] _change; // absolute change of the close
+        private readonly double[] _volumeJump; // volume relative to the average before the bar
 
         public FeatureBuilder(ChartData chart)
         {
@@ -32,34 +38,62 @@ namespace Birga
             _high = chart.Prices.Select(p => p.High).ToArray();
             _low = chart.Prices.Select(p => p.Low).ToArray();
             _close = chart.Prices.Select(p => p.Close).ToArray();
-            _value = chart.Values.ToArray();
+            _volume = chart.Values.ToArray();
+            _change = new double[_close.Length];
+            _volumeJump = new double[_close.Length];
+            for (int i = AverageVolumeBars; i < _close.Length; ++i)
+            {
+                _change[i] = Math.Abs(Math.Log(_close[i] / _close[i - 1]));
+                _volumeJump[i] = Math.Log((_volume[i] + 1) / (Average(_volume, i - 1, AverageVolumeBars) + 1));
+            }
         }
 
         public int Count { get { return _close.Length; } }
 
         /// <summary>
-        /// Relative change of the close after the given number of bars
+        /// False when history is too short or the price does not move
         /// </summary>
-        public double FutureGrowth(int bar, int bars)
+        public bool CanBuild(int bar)
         {
-            return _close[bar + bars] / _close[bar] - 1;
+            return bar >= MinBars && Volatility(bar, 20) > 0;
+        }
+
+        /// <summary>
+        /// Relative change of the close, up or down, which is unusual for this chart
+        /// </summary>
+        public double UnusualMove(int bar)
+        {
+            return Math.Exp(TrainingData.UnusualSize * Volatility(bar, YearBars) * Math.Sqrt(TrainingData.HorizonBars)) - 1;
+        }
+
+        /// <summary>
+        /// Future change of the close relative to the one usual for this chart, 1 is usual
+        /// </summary>
+        public double FutureMove(int bar)
+        {
+            return Math.Log(_close[bar + TrainingData.HorizonBars] / _close[bar])
+                / (Volatility(bar, YearBars) * Math.Sqrt(TrainingData.HorizonBars));
+        }
+
+        /// <summary>
+        /// Recent volatility relative to the usual one: a trivial score to compare the model with
+        /// </summary>
+        public double RelativeVolatility(int bar)
+        {
+            return Volatility(bar, 20) / Volatility(bar, YearBars);
         }
 
         public float[] Build(int bar)
         {
             List<double> result = new List<double>(FeaturesCount);
             double close = _close[bar];
+            double usual = Volatility(bar, YearBars);
+            double week = Volatility(bar, 5), month = Volatility(bar, 20), quarter = Volatility(bar, 60);
+            result.AddRange(new[] { week, month, quarter, usual, week / usual, month / usual, quarter / usual });
 
-            foreach (int period in VolatilityPeriods)
-            {
-                result.Add(Volatility(bar, period));
-            }
-            double volatility = Volatility(bar, 20);
             foreach (int period in GrowthPeriods)
             {
-                result.Add(bar >= period
-                    ? Math.Log(close / _close[bar - period]) / (volatility * Math.Sqrt(period))
-                    : double.NaN);
+                result.Add(Math.Log(close / _close[bar - period]) / (month * Math.Sqrt(period)));
             }
             foreach (int period in AveragePeriods)
             {
@@ -67,33 +101,42 @@ namespace Birga
             }
             foreach (int period in RangePeriods)
             {
-                double highest = double.NaN, lowest = double.NaN;
-                if (bar >= period)
+                result.Add(close / Highest(_high, bar - period + 1, period) - 1);
+                double lowest = double.MaxValue;
+                for (int i = bar - period + 1; i <= bar; ++i)
                 {
-                    highest = double.MinValue;
-                    lowest = double.MaxValue;
-                    for (int i = bar - period + 1; i <= bar; ++i)
-                    {
-                        highest = Math.Max(highest, _high[i]);
-                        lowest = Math.Min(lowest, _low[i]);
-                    }
+                    lowest = Math.Min(lowest, _low[i]);
                 }
-                result.Add(close / highest - 1);
                 result.Add(close / lowest - 1);
             }
-            result.Add(Math.Log((_value[bar] + 1) / (Average(_value, bar, 20) + 1)));
-            result.Add(Math.Log((Average(_value, bar, 5) + 1) / (Average(_value, bar, 60) + 1)));
-            result.Add((_high[bar] - _low[bar]) / close);
+            result.Add(Math.Log((_volume[bar] + 1) / (Average(_volume, bar, 20) + 1)));
+            result.Add(Math.Log((Average(_volume, bar, 5) + 1) / (Average(_volume, bar, 60) + 1)));
+            result.Add((_high[bar] - _low[bar]) / close / usual);
             result.Add((close - _low[bar]) / (_high[bar] - _low[bar]));
-            result.Add(Math.Log(_open[bar] / _close[bar - 1]));
+            result.Add(Math.Log(_open[bar] / _close[bar - 1]) / usual);
+
+            // The same 10 bars some quarters ago
+            foreach (int lag in QuarterLags)
+            {
+                result.Add(Highest(_change, bar + 1 - lag, TrainingData.HorizonBars) / usual);
+                result.Add(Highest(_volumeJump, bar + 1 - lag, TrainingData.HorizonBars));
+            }
+            // The last 10 bars and the time since the last burst
+            result.Add(Highest(_change, bar - 9, 10) / usual);
+            result.Add(Highest(_volumeJump, bar - 9, 10));
+            int sinceBurst = 0;
+            while (sinceBurst < 90 && !(_volumeJump[bar - sinceBurst] > 0.6 && _change[bar - sinceBurst] > 2 * usual))
+            {
+                ++sinceBurst;
+            }
+            result.Add(sinceBurst);
 
             // NaN means "unknown" for LightGBM
             return result.Select(v => double.IsInfinity(v) ? float.NaN : (float)v).ToArray();
         }
 
-        public double Volatility(int bar, int period)
+        private double Volatility(int bar, int period)
         {
-            if (bar < period) return double.NaN;
             double sum = 0;
             for (int i = bar - period + 1; i <= bar; ++i)
             {
@@ -105,13 +148,22 @@ namespace Birga
 
         private static double Average(double[] values, int bar, int period)
         {
-            if (bar < period - 1) return double.NaN;
             double sum = 0;
             for (int i = bar - period + 1; i <= bar; ++i)
             {
                 sum += values[i];
             }
             return sum / period;
+        }
+
+        private static double Highest(double[] values, int first, int count)
+        {
+            double result = double.MinValue;
+            for (int i = first; i < first + count; ++i)
+            {
+                result = Math.Max(result, values[i]);
+            }
+            return result;
         }
     }
 
@@ -121,26 +173,31 @@ namespace Birga
     internal class Sample
     {
         public float[] Features;
-        public double Growth;
+        /// <summary>
+        /// Future move relative to the usual one, negative when the price falls
+        /// </summary>
+        public double Move;
         /// <summary>
         /// A trivial score to compare the model with
         /// </summary>
-        public float Volatility;
+        public float RelativeVolatility;
 
-        public bool IsStrongMove { get { return Math.Abs(Growth) >= TrainingData.StrongMove; } }
+        public bool IsUnusualMove { get { return Math.Abs(Move) >= TrainingData.UnusualSize; } }
     }
 
     /// <summary>
     /// Builds train/validation/test sets from charts, split by date.
-    /// The target is a strong move: the close HorizonBars later differs by at least StrongMove, up or down.
+    /// The target is an unusual move: in HorizonBars the close changes, up or down,
+    /// at least UnusualSize times more than it usually did during the last year.
     /// </summary>
     internal class TrainingData
     {
         public const int HorizonBars = 10;
-        public const double StrongMove = 0.05;
+        public const double UnusualSize = 1.5;
 
         private const double TrainPart = 0.70;
         private const double ValidationPart = 0.15;
+        private const int TrainStep = 3; // neighbour bars are almost the same, so a part of them is enough
 
         public readonly List<Sample> Train = new List<Sample>();
         public readonly List<Sample> Validation = new List<Sample>();
@@ -172,15 +229,16 @@ namespace Birga
                         date >= result.TestStart ? result.Test
                         : date >= result.ValidationStart ? (labelDate < result.TestStart ? result.Validation : null)
                         : (labelDate < result.ValidationStart ? result.Train : null);
-                    if (target != null)
+                    if (target == null || (target == result.Train && bar % TrainStep != 0) || !builder.CanBuild(bar))
                     {
-                        target.Add(new Sample
-                        {
-                            Features = builder.Build(bar),
-                            Growth = builder.FutureGrowth(bar, HorizonBars),
-                            Volatility = (float)builder.Volatility(bar, 20)
-                        });
+                        continue;
                     }
+                    target.Add(new Sample
+                    {
+                        Features = builder.Build(bar),
+                        Move = builder.FutureMove(bar),
+                        RelativeVolatility = (float)builder.RelativeVolatility(bar)
+                    });
                 }
             }
             return result;
