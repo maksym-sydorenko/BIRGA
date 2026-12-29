@@ -1,42 +1,115 @@
+<img src="docs/logo.png" alt="BIRGA logo" width="128">
+
 # BIRGA
 
-BIRGA is a C# project designed for **preparing and processing stock market data for AI/ML models**.  
-It provides tools for collecting, cleaning, and structuring financial datasets, making them suitable for training predictive algorithms and research in quantitative finance.
+BIRGA is a Windows desktop app that scans daily stock charts and points out stocks that may soon make a move that is **unusually large for them**. It learns from a folder of CSV files, on your own computer, in seconds.
 
----
+It does **not** predict whether the price will go up or down. Treat a signal as "worth a look", not as advice to buy or sell.
 
-## 🔧 Technologies
-- **Language:** C#
-- **Platform:** .NET
-- **Architecture:** Modular, extensible
-- **Focus:** Data preprocessing for AI/ML pipelines
+![BIRGA window: list of stocks with probabilities on the left, chart with signals on the right](docs/screenshot.png)
 
----
+## What it does
 
-## 📊 Key Features
-- Import and parse raw stock market data (CSV, API sources)
-- Normalize and clean datasets for consistency
-- Generate training-ready datasets for machine learning models
-- Simulate trading operations for synthetic data generation
-- Logging and basic analytics for dataset validation
+- Trains a model on your charts and shows how it did on data it has not seen
+- Estimates every stock in the folder and sorts them by probability
+- Marks past signals on the chart, with volume below the price
+- Remembers the last folder and model, and scans again on start
 
----
-
-## 🚀 Getting Started
+## Getting started
 
 ### Requirements
-- .NET SDK (version 6.0 or newer)
-- Visual Studio / Rider / VS Code
 
-### Clone the repository
-```bash
+- 64-bit Windows with .NET Framework 4.7.2 or newer
+- Visual Studio with the **.NET desktop development** workload, to build the app
+
+### Build
+
+Open `Birga/Birga.sln` in Visual Studio, select `x64` and press F5. Packages are restored automatically.
+
+Or from the Developer Command Prompt:
+
+```bat
 git clone https://github.com/maksym-sydorenko/BIRGA.git
 cd BIRGA
+msbuild Birga\Birga.sln -restore -p:Configuration=Release -p:Platform=x64
+Birga\bin\x64\Release\Birga.exe
 ```
 
-### Build and Run
-```bash
-dotnet build
-dotnet run
+`dotnet build` does not work for this project.
+
+### Use
+
+1. **Open charts folder...** and choose a folder with CSV files.
+2. **Train model**. The app then scans all charts by itself.
+3. Click a stock to see its chart. Signals are highlighted in the list.
+4. **Save model...** to keep the model for the next start.
+
+Use **Scan** after you update the CSV files.
+
+## Data format
+
+Market data is not included. Put one stock in each file and name the file after it, for example `AAPL.csv`:
+
+```csv
+Date,Open,High,Low,Close,Volume
+2015-01-02,27.847500,27.860001,26.837500,27.332500,212818400
+2015-01-05,27.072500,27.162500,26.352501,26.562500,257142000
 ```
 
+- One line per trading day, oldest first, dates as `yyyy-MM-dd`, decimal point `.`
+- Prices should be adjusted for splits, otherwise a split looks like a huge move
+- Leave out the current day until the market closes
+- A stock needs at least 311 days of history to be estimated. Training needs several years and works better with hundreds of stocks
+
+Files of 1 KB or less are ignored. Invalid lines are skipped and reported in the log.
+
+## Reading the results
+
+| Column | Meaning |
+|---|---|
+| Probability | Chance of an unusual move within the next 10 trading days |
+| Vs usual | How many times higher this is than for an average day |
+| Move | Size of a move that counts as unusual for this stock |
+
+On the chart, orange marks are signals in data the model has not seen. Gray marks are in the period used to build the model, so they look better than they really are.
+
+## How it works
+
+**Target.** A move is unusual when, 10 trading days later, the close has changed at least 1.5 times more than is typical for this stock over the last year.
+
+**Features.** 41 values calculated from price and volume: volatility, trend, distance from highs and lows, volume bursts, and what happened in the same days one to four quarters ago.
+
+**Model.** Gradient boosted trees (LightGBM through ML.NET).
+
+**Testing.** Data is split by date: the first 70% for training, the next 15% for choosing the signal level, and the last 15% for testing.
+
+## How good is it?
+
+Results on 378 US stocks and the SPY fund, March 2025 to December 2026, on data not used to build the model:
+
+| Selected days | Unusual move happened | Up | Down |
+|---|---|---|---|
+| All days | 12.1% | 6.2% | 5.9% |
+| Simple rule: recent volatility is higher than usual | 14.7% | 8.4% | 6.3% |
+| **Model signals** | **19.0%** | 10.8% | 8.2% |
+
+Signals come true about 1.6 times more often than an average day, but **about 4 of 5 do not**. Keep in mind:
+
+- The stocks were in the S&P 500 at the end of 2014, but data for about a quarter of that list was not available, including companies that were later acquired or went bankrupt.
+- Trading costs are not considered, and the app was not tested as a trading strategy.
+
+## Project structure
+
+| File | Purpose |
+|---|---|
+| `Birga/MainForm.cs` | Window, list of stocks and chart |
+| `Birga/ChartData.cs` | Loading and checking CSV files |
+| `Birga/TrainingData.cs` | Features, target and split by date |
+| `Birga/Model.cs` | Training, estimation, saving and loading |
+| `Birga/VisibleRangeRule.cs` | Vertical scale of the chart |
+
+Built with [ML.NET](https://github.com/dotnet/machinelearning) and [ScottPlot](https://scottplot.net/).
+
+## Disclaimer
+
+This project is for research and education. It is not financial advice.
