@@ -1,14 +1,15 @@
 BIRGA trained model
 
 HOW TO USE
-1. Unpack both files to any folder.
-2. In BIRGA press "Load model..." and choose that folder.
-3. Press "Open charts folder..." and choose a folder with your CSV charts.
+1. Unpack all files to any folder.
+2. In BIRGA press "Open charts folder..." and choose a folder with your CSV charts.
    Charts are not included. The format is described at
    https://github.com/maksym-sydorenko/BIRGA#data-format
-4. Press "Update report dates from SEC". Without the dates signals are less accurate.
+3. Press "Load model..." and choose the folder with this model.
+4. Press "Update reports from SEC". Without the dates signals are less accurate.
 
 WHAT IT IS
+A model for US stocks, it does not suit crypto. What it has learned is in birga-scanner.txt.
 The model estimates how likely a stock is to make an unusually large move within
 the next 10 trading days. It does not predict whether the price will go up or down.
 

@@ -1,0 +1,38 @@
+WHAT THE MODEL LOOKS FOR
+A state of the chart after which the close often changes, up or down, at least 1.5 times more than usual in 10 bars.
+It is not one figure on the chart: the model adds up 200 small decision trees. It does not know the direction.
+
+BUILT FROM
+379 charts, 2015-01-02 to 2025-03-11. Later data is used only for the test.
+Results on test data the model has not seen:
+  all bars: 167897 bars, unusual move 12.1% (up 6.2%, down 5.9%)
+  model: AUC 0.645, 16269 bars, unusual move 25.1% (up 14.9%, down 10.1%)
+  volatility rule: AUC 0.553, 23850 bars, unusual move 14.7% (up 8.4%, down 6.3%)
+
+WHAT IT PAYS ATTENTION TO
+  29%  Trend and position of the price
+  21%  How restless the price is
+  19%  Company reports
+  14%  The last day and volume
+  12%  The same days 1-4 quarters ago
+   6%  Recent bursts
+
+THE LEARNED PATTERN
+The most used signs, with the middle value on days with a signal and on all days of the test:
+
+ Used  Sign                                                      Signal  All days
+   7%  Range of the day against usual volatility                  1.59x     1.18x
+   6%  Bars since the last report                                    56        30
+   6%  Volatility of 20 bars against the usual one                1.09x     0.93x
+   5%  Days to the expected report (99 is not soon)                   8        42
+   4%  Distance from the 250-bar low                              16.0%     27.8%
+   4%  Gap at the open against usual volatility                   -0.03      0.01
+   4%  Daily volatility, 250 bars                                  1.7%      1.9%
+   4%  Volatility of 60 bars against the usual one                1.08x     1.00x
+   4%  Average reaction to past reports against usual             2.49x     2.23x
+   3%  Volatility of 5 bars against the usual one                 1.08x     0.82x
+   3%  Distance from the 20-bar average                           -1.3%      0.4%
+   3%  Largest daily move of the last 10 bars against usual       2.20x     1.74x
+
+Similar signs share their use, so a sign which is not in the list can still matter.
+The model uses signs together: one of them alone does not make a signal.

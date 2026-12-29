@@ -43,6 +43,8 @@
             this.btSaveModel = new System.Windows.Forms.Button();
             this.btLoadModel = new System.Windows.Forms.Button();
             this.btUpdateReports = new System.Windows.Forms.Button();
+            this.btDescribeModel = new System.Windows.Forms.Button();
+            this.btUpdateCrypto = new System.Windows.Forms.Button();
             this.tlpRight = new System.Windows.Forms.TableLayoutPanel();
             this.tlpTop = new System.Windows.Forms.TableLayoutPanel();
             this.lbReadout = new System.Windows.Forms.Label();
@@ -201,11 +203,14 @@
             this.tlpButtons.Controls.Add(this.btSaveModel, 0, 1);
             this.tlpButtons.Controls.Add(this.btLoadModel, 1, 1);
             this.tlpButtons.Controls.Add(this.btUpdateReports, 0, 2);
-            this.tlpButtons.SetColumnSpan(this.btUpdateReports, 2);
+            this.tlpButtons.Controls.Add(this.btDescribeModel, 1, 2);
+            this.tlpButtons.Controls.Add(this.btUpdateCrypto, 0, 3);
+            this.tlpButtons.SetColumnSpan(this.btUpdateCrypto, 2);
             this.tlpButtons.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tlpButtons.Location = new System.Drawing.Point(7, 658);
             this.tlpButtons.Name = "tlpButtons";
-            this.tlpButtons.RowCount = 3;
+            this.tlpButtons.RowCount = 4;
+            this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpButtons.RowStyles.Add(new System.Windows.Forms.RowStyle());
@@ -256,11 +261,31 @@
             // 
             this.btUpdateReports.Dock = System.Windows.Forms.DockStyle.Fill;
             this.btUpdateReports.Name = "btUpdateReports";
-            this.btUpdateReports.Size = new System.Drawing.Size(380, 28);
+            this.btUpdateReports.Size = new System.Drawing.Size(187, 28);
             this.btUpdateReports.TabIndex = 4;
-            this.btUpdateReports.Text = "Update report dates from SEC";
+            this.btUpdateReports.Text = "Update reports from SEC";
             this.btUpdateReports.UseVisualStyleBackColor = true;
             this.btUpdateReports.Click += new System.EventHandler(this.btUpdateReports_Click);
+            // 
+            // btDescribeModel
+            // 
+            this.btDescribeModel.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.btDescribeModel.Name = "btDescribeModel";
+            this.btDescribeModel.Size = new System.Drawing.Size(187, 28);
+            this.btDescribeModel.TabIndex = 5;
+            this.btDescribeModel.Text = "Model description...";
+            this.btDescribeModel.UseVisualStyleBackColor = true;
+            this.btDescribeModel.Click += new System.EventHandler(this.btDescribeModel_Click);
+            // 
+            // btUpdateCrypto
+            // 
+            this.btUpdateCrypto.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.btUpdateCrypto.Name = "btUpdateCrypto";
+            this.btUpdateCrypto.Size = new System.Drawing.Size(187, 28);
+            this.btUpdateCrypto.TabIndex = 6;
+            this.btUpdateCrypto.Text = "Update crypto prices from Binance...";
+            this.btUpdateCrypto.UseVisualStyleBackColor = true;
+            this.btUpdateCrypto.Click += new System.EventHandler(this.btUpdateCrypto_Click);
             // 
             // tlpRight
             // 
@@ -453,6 +478,8 @@
         private System.Windows.Forms.Button btSaveModel;
         private System.Windows.Forms.Button btLoadModel;
         private System.Windows.Forms.Button btUpdateReports;
+        private System.Windows.Forms.Button btDescribeModel;
+        private System.Windows.Forms.Button btUpdateCrypto;
         private System.Windows.Forms.TableLayoutPanel tlpRight;
         private System.Windows.Forms.TableLayoutPanel tlpTop;
         private System.Windows.Forms.Label lbReadout;

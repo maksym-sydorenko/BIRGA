@@ -7,6 +7,9 @@
     <Setting Name="ChartsPath" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
+    <Setting Name="FolderModels" Type="System.String" Scope="User">
+      <Value Profile="(Default)" />
+    </Setting>
     <Setting Name="ModelPath" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>

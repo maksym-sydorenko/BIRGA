@@ -14,6 +14,8 @@ It does **not** predict whether the price will go up or down. Treat a signal as 
 - Estimates every stock in the folder and sorts them by probability
 - Marks past signals and company reports on the chart, with volume below the price
 - Downloads the dates of company reports from SEC, the US regulator
+- Works with crypto too: downloads daily prices of coins from Binance
+- Explains what the model has learned
 - Remembers the last folder and model, and scans again on start
 
 ## Getting started
@@ -47,15 +49,26 @@ GitHub Actions builds the setup on every push to `main`: open the latest run on 
 ### Use
 
 1. **Open charts folder...** and choose a folder with CSV files.
-2. **Update report dates from SEC**. This is optional, but it makes signals noticeably more accurate. The first time takes several minutes for hundreds of stocks.
+2. **Update reports from SEC**. This is optional, but it makes signals noticeably more accurate. The first time takes several minutes for hundreds of stocks.
 3. **Train model**. The app then scans all charts by itself.
 4. Click a stock to see its chart. Signals are highlighted in the list.
 
-The model is saved after training to `%LOCALAPPDATA%\BIRGA` and loaded on the next start. The next training replaces it. Use **Save model...** to keep a copy in another folder and **Load model...** to return to it.
+**Every folder of charts has its own model**, so stocks and coins do not share one. It is saved after training to `%LOCALAPPDATA%\BIRGA\Models` and loaded when you open the folder again. The next training on the same folder replaces it. Use **Save model...** to keep a copy in another folder and **Load model...** to return to it.
 
-To try the app without training, download `Birga-model-*.zip` from the [latest release](https://github.com/maksym-sydorenko/BIRGA/releases/latest), unpack it and choose the folder with **Load model...**. You still need your own charts. Please read the [disclaimer](#disclaimer) first.
+To try the app without training, download `Birga-model-*.zip` from the [latest release](https://github.com/maksym-sydorenko/BIRGA/releases/latest) and unpack it. Open your own stock charts first, then choose the unpacked folder with **Load model...**. This model is for US stocks, not for crypto. Please read the [disclaimer](#disclaimer) first.
 
 Use **Scan** after you update the CSV files, and update the report dates about once a quarter.
+
+### Crypto
+
+1. **Update crypto prices from Binance...** and choose an empty folder. The first download of more than 500 coins takes several minutes, later updates are faster.
+2. **Train model**. Models for stocks do not suit coins.
+
+Press the same button later to add new days. Prices are in USDT. Coins which are no longer traded are downloaded too: they are used for training, because without them the results would look better than they are, but they are not estimated. When trading of a coin was stopped and started again, the older part is kept in a separate chart, for example `LUNA-1`.
+
+### What the model has learned
+
+**Model description...** shows what the model pays attention to and how days with a signal differ from ordinary days. The text is saved next to the model as `birga-scanner.txt`. It is not one figure on the chart: the model combines many weak signs, and none of them alone makes a signal.
 
 ## Data format
 
@@ -101,26 +114,41 @@ The two lines above the chart show how this stock moved after its last 12 report
 
 ## How good is it?
 
-Results on 378 US stocks and the SPY fund, March 2025 to December 2026, on data not used to build the model, with report dates for 375 of them:
+Results on 378 US stocks and the SPY fund, March 2025 to December 2026, on data not used to build the model, with report dates for 376 of them:
 
 | Selected days | Unusual move happened | Up | Down |
 |---|---|---|---|
 | All days | 12.1% | 6.2% | 5.9% |
 | Simple rule: recent volatility is higher than usual | 14.7% | 8.4% | 6.3% |
 | Model signals without report dates | 19.0% | 10.8% | 8.2% |
-| **Model signals** | **25.1%** | 15.0% | 10.2% |
+| **Model signals** | **25.1%** | 14.9% | 10.1% |
 
 Signals come true about 2 times more often than an average day, but **about 3 of 4 do not**. Keep in mind:
 
 - The stocks were in the S&P 500 at the end of 2014, but data for about a quarter of that list was not available, including companies that were later acquired or went bankrupt.
 - Trading costs are not considered, and the app was not tested as a trading strategy.
 
+### Crypto
+
+On 568 coins, August 2025 to December 2026:
+
+| Selected days | Unusual move happened | Up | Down |
+|---|---|---|---|
+| All days | 9.6% | 3.2% | 6.3% |
+| Simple rule: recent volatility is higher than usual | 13.2% | 3.8% | 9.3% |
+| **Model signals** | **15.4%** | 5.8% | 9.5% |
+
+This is weaker than for stocks: **more than 4 of 5 signals do not come true**, and in some years the model is hardly better than the simple rule.
+
 ## Project structure
 
 | File | Purpose |
 |---|---|
 | `Birga/MainForm.cs` | Window, list of stocks and chart |
+| `Birga/BinancePrices.cs` | Downloading crypto prices |
 | `Birga/ChartData.cs` | Loading and checking CSV files |
+| `Birga/ModelDescription.cs` | What the model has learned, in words |
+| `Birga/FolderModels.cs` | Which model belongs to which folder |
 | `Birga/ReportDates.cs` | Downloading and keeping report dates |
 | `Birga/ReportHistory.cs` | Moves after past reports |
 | `Birga/TrainingData.cs` | Features, target and split by date |

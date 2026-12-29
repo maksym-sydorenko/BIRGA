@@ -18,11 +18,11 @@ namespace Birga
         private const int YearBars = 250;
         private const int AverageVolumeBars = 50;
 
-        private static readonly int[] GrowthPeriods = { 1, 2, 5, 10, 20, 60, 120, 250 };
-        private static readonly int[] AveragePeriods = { 10, 20, 50, 200 };
-        private static readonly int[] RangePeriods = { 20, 60, 250 };
+        public static readonly int[] GrowthPeriods = { 1, 2, 5, 10, 20, 60, 120, 250 };
+        public static readonly int[] AveragePeriods = { 10, 20, 50, 200 };
+        public static readonly int[] RangePeriods = { 20, 60, 250 };
         // Quarters in bars. Companies report every quarter, so what happened then may repeat soon
-        private static readonly int[] QuarterLags = { 63, 126, 189, 252 };
+        public static readonly int[] QuarterLags = { 63, 126, 189, 252 };
 
         private const int DaysBetweenYears = 364; // the same day of the week a year later
         private const int MinBarsBetweenReports = 20; // closer filings are about the same report

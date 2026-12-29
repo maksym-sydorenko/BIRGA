@@ -82,7 +82,9 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="BinancePrices.cs" />
     <Compile Include="ChartData.cs" />
+    <Compile Include="FolderModels.cs" />
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -90,6 +92,7 @@
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Model.cs" />
+    <Compile Include="ModelDescription.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="ReportDates.cs" />
     <Compile Include="ReportHistory.cs" />

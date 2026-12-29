@@ -45,6 +45,21 @@ namespace Birga.Properties
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string FolderModels
+        {
+            get
+            {
+                return ((string)(this["FolderModels"]));
+            }
+            set
+            {
+                this["FolderModels"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
         public string ModelPath
         {
             get

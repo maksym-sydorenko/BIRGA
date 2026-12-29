@@ -29,14 +29,16 @@ namespace Birga
             public float Probability;
             public double Move;
             public DateTime? Report;
+            public bool IsOutdated; // not traded any more or the file is old
         }
 
         /// <summary>
-        /// The last trained model is kept here
+        /// Trained models are kept here, one for each folder of charts
         /// </summary>
-        private static string _autoSavePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BIRGA");
+        private static string _autoSavePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BIRGA", "Models");
 
         private readonly FolderBrowserDialog _chartsDialog = new FolderBrowserDialog { Description = "Folder with csv charts" };
+        private readonly FolderBrowserDialog _cryptoDialog = new FolderBrowserDialog { Description = "Empty folder for crypto prices, or the one used before" };
         private readonly FolderBrowserDialog _modelDialog = new FolderBrowserDialog { Description = "Folder of the model" };
         private readonly Model _model = new Model();
         private readonly DataTable _table = new DataTable();
@@ -47,6 +49,7 @@ namespace Birga
         private volatile int _progress = 0;
         private bool _isBusy = false;
         private bool _isModelSaved = false;
+        private string _nextFolderModel = null; // loaded before any charts were opened
         private bool _isListUpdating = false;
 
         private string _chartName = null;
@@ -100,7 +103,7 @@ namespace Birga
             // The scale goes below zero to make room for volume, but there are no such prices
             fpCharts.Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic
             {
-                LabelFormatter = value => value < 0 ? "" : value.ToString("#,0.####")
+                LabelFormatter = value => value < 0 ? "" : value.ToString(value < 1 ? "0.##########" : "#,0.####")
             };
             UpdateState();
         }
@@ -110,18 +113,7 @@ namespace Birga
         {
             try
             {
-                string modelPath = Properties.Settings.Default.ModelPath;
-                if (!string.IsNullOrEmpty(modelPath))
-                {
-                    try
-                    {
-                        LoadModel(modelPath);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log("The last model is not loaded: " + ex.Message);
-                    }
-                }
+                FolderModels.MoveOldSetting();
                 string chartsPath = Properties.Settings.Default.ChartsPath;
                 if (Directory.Exists(chartsPath))
                 {
@@ -217,6 +209,43 @@ namespace Birga
             ReloadChart();
         }
 
+        private async void btUpdateCrypto_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                string folder = _path;
+                if (!BinancePrices.IsCryptoFolder(folder))
+                {
+                    if (_cryptoDialog.ShowDialog() != DialogResult.OK)
+                    {
+                        return;
+                    }
+                    folder = _cryptoDialog.SelectedPath;
+                }
+                await UpdateCrypto(folder);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.GetBaseException().Message);
+            }
+        }
+
+        private void btDescribeModel_Click(object sender, EventArgs e)
+        {
+            using (Form form = new Form { Text = "Model description", Icon = Icon, Size = new System.Drawing.Size(820, 720), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, MinimizeBox = false })
+            {
+                form.Controls.Add(new RichTextBox
+                {
+                    Dock = DockStyle.Fill,
+                    ReadOnly = true,
+                    BackColor = System.Drawing.SystemColors.Window,
+                    Font = new System.Drawing.Font("Consolas", 9F),
+                    Text = _model.Description != "" ? _model.Description : "This model was saved without a description. Train it again to get one."
+                });
+                form.ShowDialog(this);
+            }
+        }
+
         private void btYear_Click(object sender, EventArgs e)
         {
             ShowPeriod(1);
@@ -284,7 +313,7 @@ namespace Birga
             _crosshair.IsVisible = true;
             _crosshair.Position = new Coordinates(_dates[bar], mouse.Y);
             _crosshair.VerticalLine.Text = _chart.Times[bar].ToString("yyyy-MM-dd");
-            _crosshair.HorizontalLine.Text = mouse.Y.ToString("N2");
+            _crosshair.HorizontalLine.Text = FormatPrice(mouse.Y);
             ShowReadout(bar);
             fpCharts.Refresh();
         }
@@ -321,7 +350,9 @@ namespace Birga
             btScan.Enabled = !_isBusy && hasCharts && _model.IsReady;
             btSaveModel.Enabled = !_isBusy && _model.IsReady;
             btLoadModel.Enabled = !_isBusy;
-            btUpdateReports.Enabled = !_isBusy && hasCharts;
+            btUpdateReports.Enabled = !_isBusy && hasCharts && !BinancePrices.IsCryptoFolder(_path); // coins have no reports
+            btUpdateCrypto.Enabled = !_isBusy;
+            btDescribeModel.Enabled = !_isBusy && _model.IsReady;
             dgvCharts.Enabled = !_isBusy;
             tlpSearch.Enabled = !_isBusy;
             pbProgress.Visible = _isBusy;
@@ -331,7 +362,7 @@ namespace Birga
             }
             else if (!_model.IsReady)
             {
-                lbStatus.Text = "No model: train a new one or load a saved one";
+                lbStatus.Text = "No model for these charts: train a new one or load a saved one";
             }
             else
             {
@@ -347,34 +378,15 @@ namespace Birga
         private async Task Run(Action<string[], Action<string>> action)
         {
             string[] files = _table.Rows.Cast<DataRow>().Select(row => GetFile((string)row[ColumnName])).ToArray();
-            // Created on the UI thread, so its handler runs there too
-            IProgress<string> log = new Progress<string>(Log);
-            try
+            List<ScanResult> results = null;
+            await RunInBackground(log =>
             {
-                _progress = 0;
-                pbProgress.Value = 0;
-                _isBusy = true;
-                renderTimer.Enabled = true;
-                UpdateState();
-                List<ScanResult> results = await Task.Run(() =>
-                {
-                    action?.Invoke(files, log.Report);
-                    return _model.IsReady ? Scan(files, log.Report) : null;
-                });
-                if (results != null)
-                {
-                    ShowResults(results);
-                }
-            }
-            catch (Exception ex)
+                action?.Invoke(files, log);
+                results = _model.IsReady ? Scan(files, log) : null;
+            });
+            if (results != null)
             {
-                MessageBox.Show(ex.GetBaseException().Message);
-            }
-            finally
-            {
-                _isBusy = false;
-                renderTimer.Enabled = false;
-                UpdateState();
+                ShowResults(results);
             }
 
             // The model could change, so the current chart needs new signals
@@ -390,18 +402,62 @@ namespace Birga
         }
 
         /// <summary>
+        /// Run an action on a worker thread and show its progress
+        /// </summary>
+        /// <returns>false when the action failed</returns>
+        private async Task<bool> RunInBackground(Action<Action<string>> action)
+        {
+            // Created on the UI thread, so its handler runs there too
+            IProgress<string> log = new Progress<string>(Log);
+            try
+            {
+                _progress = 0;
+                pbProgress.Value = 0;
+                _isBusy = true;
+                renderTimer.Enabled = true;
+                UpdateState();
+                await Task.Run(() => action(log.Report));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.GetBaseException().Message);
+                return false;
+            }
+            finally
+            {
+                _isBusy = false;
+                renderTimer.Enabled = false;
+                UpdateState();
+            }
+        }
+
+        private async Task UpdateCrypto(string folder)
+        {
+            bool isDone = await RunInBackground(log =>
+            {
+                log("Downloading crypto prices. The first time it takes several minutes...");
+                BinancePrices.Update(folder, log, percent => _progress = percent);
+            });
+            if (isDone)
+            {
+                await OpenFolder(folder);
+            }
+        }
+
+        /// <summary>
         /// Keep the trained model for the next start. Runs on a worker thread: must not touch UI
         /// </summary>
         private void AutoSaveModel(Action<string> log)
         {
             try
             {
-                Directory.CreateDirectory(_autoSavePath);
-                _model.ModelSave(_autoSavePath);
-                Properties.Settings.Default.ModelPath = _autoSavePath;
-                Properties.Settings.Default.Save();
+                string path = Path.Combine(_autoSavePath, FolderModels.AutoSaveName(_path));
+                Directory.CreateDirectory(path);
+                _model.ModelSave(path);
+                FolderModels.Set(_path, path);
                 _isModelSaved = true;
-                log("Model is saved to " + _autoSavePath);
+                log("Model is saved to " + path);
             }
             catch (Exception ex)
             {
@@ -416,20 +472,28 @@ namespace Birga
             if (!_isModelSaved)
             {
                 // Otherwise it is only a copy and the next start uses the same model as before
-                Properties.Settings.Default.ModelPath = path;
-                Properties.Settings.Default.Save();
+                FolderModels.Set(_path, path);
                 _isModelSaved = true;
             }
             Log("Model is saved to " + path);
             UpdateState();
         }
 
+        /// <summary>
+        /// Load a model and use it for the current charts from now on
+        /// </summary>
         private void LoadModel(string path)
         {
             _model.ModelLoad(path);
             _isModelSaved = true;
-            Properties.Settings.Default.ModelPath = path;
-            Properties.Settings.Default.Save();
+            if (_path != "")
+            {
+                FolderModels.Set(_path, path);
+            }
+            else
+            {
+                _nextFolderModel = path;
+            }
             Log("Model is loaded from " + path);
             UpdateState();
         }
@@ -448,6 +512,7 @@ namespace Birga
                 .Select(Path.GetFileNameWithoutExtension)
                 .ToArray();
 
+            bool isSameFolder = path == _path;
             _path = path;
             _reports = ReportDates.Load(path);
             Text = "Birga: " + path;
@@ -460,9 +525,13 @@ namespace Birga
                     _table.Rows.Add(name);
                 }
             });
-            UpdateState();
             Properties.Settings.Default.ChartsPath = path;
             Properties.Settings.Default.Save();
+            if (!isSameFolder || !_model.IsReady)
+            {
+                OpenFolderModel();
+            }
+            UpdateState();
 
             if (names.Length == 0)
             {
@@ -475,6 +544,29 @@ namespace Birga
             else
             {
                 OpenSelectedOrFirst();
+            }
+        }
+
+        /// <summary>
+        /// Every folder has its own model: the one for stocks means nothing for coins
+        /// </summary>
+        private void OpenFolderModel()
+        {
+            string modelPath = _nextFolderModel ?? FolderModels.Get(_path);
+            _nextFolderModel = null;
+            _model.Clear();
+            if (modelPath == null)
+            {
+                Log("There is no model for these charts yet. Train a new one or load a saved one.");
+                return;
+            }
+            try
+            {
+                LoadModel(modelPath);
+            }
+            catch (Exception ex)
+            {
+                Log("The model of these charts is not loaded: " + ex.Message);
             }
         }
 
@@ -543,6 +635,7 @@ namespace Birga
                     ScanResult result;
                     bool isFound = byName.TryGetValue((string)row[ColumnName], out result);
                     row[ColumnDate] = isFound ? (object)result.Date : DBNull.Value;
+                    isFound = isFound && !result.IsOutdated;
                     row[ColumnProbability] = isFound ? (object)result.Probability : DBNull.Value;
                     row[ColumnRatio] = isFound ? (object)(result.Probability / _model.UsualProbability) : DBNull.Value;
                     row[ColumnMove] = isFound ? (object)result.Move : DBNull.Value;
@@ -630,7 +723,7 @@ namespace Birga
         private void UpdateReportHistory()
         {
             _reportHistory = new ReportHistory(_chart);
-            lbReports.Text = _reportHistory.Describe();
+            lbReports.Text = BinancePrices.IsCryptoFolder(_path) ? " \n " : _reportHistory.Describe();
         }
 
         private void UpdateScores()
@@ -761,11 +854,21 @@ namespace Birga
             return date - _dates[next - 1] < _dates[next] - date ? next - 1 : next;
         }
 
+        /// <summary>
+        /// Two decimals, or more for prices below 1: some coins cost less than 0.0001
+        /// </summary>
+        private static string FormatPrice(double price)
+        {
+            double size = Math.Abs(price);
+            int decimals = size >= 1 || size < 1e-10 ? 2 : Math.Min(10, 3 - (int)Math.Floor(Math.Log10(size)));
+            return price.ToString("N" + decimals);
+        }
+
         private void ShowReadout(int bar)
         {
             OHLC price = _chart.Prices[bar];
-            string text = string.Format("{0}   {1:yyyy-MM-dd}   Open {2:N2}   High {3:N2}   Low {4:N2}   Close {5:N2}   Volume {6:N0}",
-                _chartName, _chart.Times[bar], price.Open, price.High, price.Low, price.Close, _chart.Values[bar]);
+            string text = string.Format("{0}   {1:yyyy-MM-dd}   Open {2}   High {3}   Low {4}   Close {5}   Volume {6:N0}",
+                _chartName, _chart.Times[bar], FormatPrice(price.Open), FormatPrice(price.High), FormatPrice(price.Low), FormatPrice(price.Close), _chart.Values[bar]);
             if (_scores != null && !float.IsNaN(_scores[bar]))
             {
                 text += string.Format("   Unusual move {0:P0}", _scores[bar]);
@@ -835,13 +938,24 @@ namespace Birga
                     Report = builder.ExpectedReport(last)
                 });
             }
-            log(string.Format("Scan is finished: {0} signals in {1} charts. A signal means a move unusual for the stock is likely in {2} bars, the direction is unknown",
-                results.Count(r => r.Probability >= _model.Threshold), results.Count, TrainingData.HorizonBars));
+            const int maxDelayDays = 10;
+            DateTime newest = results.Count > 0 ? results.Max(r => r.Date) : DateTime.MinValue;
+            foreach (ScanResult result in results)
+            {
+                result.IsOutdated = (newest - result.Date).TotalDays > maxDelayDays;
+            }
+            int outdated = results.Count(r => r.IsOutdated);
+            log(string.Format("Scan is finished: {0} signals in {1} charts. A signal means a move unusual for the chart is likely in {2} bars, the direction is unknown",
+                results.Count(r => !r.IsOutdated && r.Probability >= _model.Threshold), results.Count - outdated, TrainingData.HorizonBars));
+            if (outdated > 0)
+            {
+                log(string.Format("{0} chart(s) end more than {1} days before the others. They are used for training but not estimated", outdated, maxDelayDays));
+            }
             if (skipped > 0)
             {
                 log(string.Format("{0} chart(s) have too short history, {1} bars are needed", skipped, FeatureBuilder.MinBars + 1));
             }
-            if (withoutReports > 0)
+            if (withoutReports > 0 && !BinancePrices.IsCryptoFolder(_path))
             {
                 log(string.Format("{0} chart(s) have no report dates, estimates for them are less accurate", withoutReports));
             }

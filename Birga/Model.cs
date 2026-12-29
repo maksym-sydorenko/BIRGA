@@ -1,8 +1,10 @@
 ﻿using Microsoft.ML;
+using Microsoft.ML.Calibrators;
 using Microsoft.ML.Data;
 using Microsoft.ML.Trainers.LightGbm;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -15,6 +17,7 @@ namespace Birga
     {
         private const double SelectedPart = 0.10; // bars with the best scores are treated as signals
         private const string FileName = "birga-scanner.bin";
+        private const string DescriptionName = "birga-scanner.txt";
         private const string FileHeader = "BIRGA-LGBM-3";
 
         private class Row
@@ -56,6 +59,17 @@ namespace Birga
         public DateTime SeenUntil { get; private set; }
 
         /// <summary>
+        /// What the model has learned, in words. Empty when it is unknown
+        /// </summary>
+        public string Description { get; private set; } = "";
+
+        public void Clear()
+        {
+            _model = null;
+            Description = "";
+        }
+
+        /// <summary>
         /// Train a new model. The current one is replaced only when training succeeds
         /// </summary>
         /// <param name="charts">charts to learn from</param>
@@ -89,15 +103,22 @@ namespace Birga
             };
             IDataView rows = _context.Data.LoadFromEnumerable(
                 data.Train.Select(s => new Row { Features = s.Features, Label = s.IsUnusualMove }));
-            ITransformer model = _context.BinaryClassification.Trainers.LightGbm(options).Fit(_context.Data.Cache(rows));
+            var model = _context.BinaryClassification.Trainers.LightGbm(options).Fit(_context.Data.Cache(rows));
 
             float threshold = Metrics.TopThreshold(Predict(model, data.Validation.Select(s => s.Features)), SelectedPart);
             float volatilityThreshold = Metrics.TopThreshold(data.Validation.Select(s => s.RelativeVolatility).ToArray(), SelectedPart);
-            log("Results on test data the model has not seen:");
-            LogResult(log, "all bars", data.Test, null, 0);
-            LogResult(log, "model", data.Test, Predict(model, data.Test.Select(s => s.Features)), threshold);
-            LogResult(log, "volatility rule", data.Test, data.Test.Select(s => s.RelativeVolatility).ToArray(), volatilityThreshold);
+            List<string> results = new List<string>();
+            Action<string> logResult = line => { results.Add(line); log(line); };
+            float[] testScores = Predict(model, data.Test.Select(s => s.Features));
+            logResult("Results on test data the model has not seen:");
+            LogResult(logResult, "all bars", data.Test, null, 0);
+            LogResult(logResult, "model", data.Test, testScores, threshold);
+            LogResult(logResult, "volatility rule", data.Test, data.Test.Select(s => s.RelativeVolatility).ToArray(), volatilityThreshold);
 
+            VBuffer<float> weights = default(VBuffer<float>);
+            model.Model.SubModel.GetFeatureWeights(ref weights);
+            Description = ModelDescription.Create(weights.DenseValues().Select(w => (double)w).ToArray(), data.Test, testScores, threshold,
+                charts.Count, charts.Where(c => c.Times.Count > 0).Min(c => c.Times[0]), data.TestStart, results);
             _model = model;
             Threshold = threshold;
             UsualProbability = (float)data.Validation.Count(s => s.IsUnusualMove) / data.Validation.Count;
@@ -112,13 +133,13 @@ namespace Birga
         private static void LogResult(Action<string> log, string name, List<Sample> set, float[] scores, float threshold)
         {
             List<Sample> selected = set.Where((s, i) => scores == null || scores[i] >= threshold).ToList();
-            string auc = scores == null ? "" : string.Format("AUC {0:F3}, ", Metrics.Auc(scores, set.Select(s => s.IsUnusualMove).ToArray()));
+            string auc = scores == null ? "" : string.Format(CultureInfo.InvariantCulture, "AUC {0:F3}, ", Metrics.Auc(scores, set.Select(s => s.IsUnusualMove).ToArray()));
             if (selected.Count == 0)
             {
                 log(string.Format("  {0}: {1}nothing is selected", name, auc));
                 return;
             }
-            log(string.Format("  {0}: {1}{2} bars, unusual move {3:P1} (up {4:P1}, down {5:P1})", name, auc, selected.Count,
+            log(string.Format(CultureInfo.InvariantCulture, "  {0}: {1}{2} bars, unusual move {3:0.0%} (up {4:0.0%}, down {5:0.0%})", name, auc, selected.Count,
                 (double)selected.Count(s => s.IsUnusualMove) / selected.Count,
                 (double)selected.Count(s => s.IsUnusualMove && s.Move > 0) / selected.Count,
                 (double)selected.Count(s => s.IsUnusualMove && s.Move < 0) / selected.Count));
@@ -180,6 +201,7 @@ namespace Birga
                 }
                 File.Copy(temporary, file, true);
                 File.Delete(temporary);
+                File.WriteAllText(Path.Combine(path, DescriptionName), Description);
             }
         }
 
@@ -206,6 +228,8 @@ namespace Birga
                 Threshold = threshold;
                 UsualProbability = usualProbability;
                 SeenUntil = seenUntil;
+                string description = Path.Combine(path, DescriptionName);
+                Description = File.Exists(description) ? File.ReadAllText(description) : "";
             }
         }
         #endregion
