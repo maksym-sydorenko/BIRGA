@@ -49,6 +49,7 @@
             this.btYear = new System.Windows.Forms.Button();
             this.btThreeYears = new System.Windows.Forms.Button();
             this.btAll = new System.Windows.Forms.Button();
+            this.lbReports = new System.Windows.Forms.Label();
             this.fpCharts = new ScottPlot.WinForms.FormsPlot();
             this.rtbLog = new System.Windows.Forms.RichTextBox();
             this.tlpStatus = new System.Windows.Forms.TableLayoutPanel();
@@ -266,13 +267,15 @@
             this.tlpRight.ColumnCount = 1;
             this.tlpRight.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
             this.tlpRight.Controls.Add(this.tlpTop, 0, 0);
-            this.tlpRight.Controls.Add(this.fpCharts, 0, 1);
-            this.tlpRight.Controls.Add(this.rtbLog, 0, 2);
+            this.tlpRight.Controls.Add(this.lbReports, 0, 1);
+            this.tlpRight.Controls.Add(this.fpCharts, 0, 2);
+            this.tlpRight.Controls.Add(this.rtbLog, 0, 3);
             this.tlpRight.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tlpRight.Location = new System.Drawing.Point(0, 0);
             this.tlpRight.Name = "tlpRight";
             this.tlpRight.Padding = new System.Windows.Forms.Padding(4);
-            this.tlpRight.RowCount = 3;
+            this.tlpRight.RowCount = 4;
+            this.tlpRight.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpRight.RowStyles.Add(new System.Windows.Forms.RowStyle());
             this.tlpRight.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 100F));
             this.tlpRight.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 110F));
@@ -334,6 +337,16 @@
             this.btAll.Text = "All";
             this.btAll.UseVisualStyleBackColor = true;
             this.btAll.Click += new System.EventHandler(this.btAll_Click);
+            // 
+            // lbReports
+            // 
+            this.lbReports.AutoSize = true;
+            this.lbReports.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.lbReports.Location = new System.Drawing.Point(7, 44);
+            this.lbReports.Name = "lbReports";
+            this.lbReports.Size = new System.Drawing.Size(866, 26);
+            this.lbReports.TabIndex = 3;
+            this.lbReports.Text = " \n ";
             // 
             // fpCharts
             // 
@@ -446,6 +459,7 @@
         private System.Windows.Forms.Button btYear;
         private System.Windows.Forms.Button btThreeYears;
         private System.Windows.Forms.Button btAll;
+        private System.Windows.Forms.Label lbReports;
         private ScottPlot.WinForms.FormsPlot fpCharts;
         private System.Windows.Forms.RichTextBox rtbLog;
         private System.Windows.Forms.TableLayoutPanel tlpStatus;

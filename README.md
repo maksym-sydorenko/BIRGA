@@ -87,6 +87,8 @@ Report dates are kept in the same folder, in `report-dates.txt`. They are availa
 
 On the chart, orange marks are signals in data the model has not seen. Gray marks are in the period used to build the model, so they look better than they really are. Blue diamonds are company reports.
 
+The two lines above the chart show how this stock moved after its last 12 reports: how many times up and down, the typical size and the extremes, on the day of the reaction and over 10 trading days starting with it. This is history, not a forecast of the direction. Point at a day with a diamond to see the reaction to that report.
+
 ## How it works
 
 **Target.** A move is unusual when, 10 trading days later, the close has changed at least 1.5 times more than is typical for this stock over the last year.
@@ -120,6 +122,7 @@ Signals come true about 2 times more often than an average day, but **about 3 of
 | `Birga/MainForm.cs` | Window, list of stocks and chart |
 | `Birga/ChartData.cs` | Loading and checking CSV files |
 | `Birga/ReportDates.cs` | Downloading and keeping report dates |
+| `Birga/ReportHistory.cs` | Moves after past reports |
 | `Birga/TrainingData.cs` | Features, target and split by date |
 | `Birga/Model.cs` | Training, estimation, saving and loading |
 | `Birga/VisibleRangeRule.cs` | Vertical scale of the chart |

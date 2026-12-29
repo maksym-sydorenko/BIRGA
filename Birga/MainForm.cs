@@ -53,6 +53,7 @@ namespace Birga
         private ChartData _chart = null;
         private double[] _dates = null;
         private float[] _scores = null; // of the current chart, null when there is no model
+        private ReportHistory _reportHistory = null;
         private ScottPlot.Plottables.Crosshair _crosshair = null;
 
         /// <summary>
@@ -586,6 +587,7 @@ namespace Birga
                 chart.Reports = _reports.Get(name);
                 _chart = chart;
                 _dates = chart.Times.Select(t => t.ToOADate()).ToArray();
+                UpdateReportHistory();
                 UpdateScores();
                 RenderChart(false);
             }
@@ -603,6 +605,7 @@ namespace Birga
             if (_chart != null)
             {
                 _chart.Reports = _reports.Get(_chartName);
+                UpdateReportHistory();
                 UpdateScores();
                 RenderChart(true);
             }
@@ -615,11 +618,19 @@ namespace Birga
             _dates = null;
             _scores = null;
             _crosshair = null;
+            _reportHistory = null;
             lbReadout.Text = "";
+            lbReports.Text = " \n "; // keeps the height
             fpCharts.Plot.Axes.Rules.Clear();
             fpCharts.Plot.Clear();
             fpCharts.Plot.HideLegend();
             fpCharts.Refresh();
+        }
+
+        private void UpdateReportHistory()
+        {
+            _reportHistory = new ReportHistory(_chart);
+            lbReports.Text = _reportHistory.Describe();
         }
 
         private void UpdateScores()
@@ -758,6 +769,11 @@ namespace Birga
             if (_scores != null && !float.IsNaN(_scores[bar]))
             {
                 text += string.Format("   Unusual move {0:P0}", _scores[bar]);
+            }
+            double? reaction = _reportHistory.Reaction(bar);
+            if (reaction != null)
+            {
+                text += "   Reaction to report " + ReportHistory.Format(reaction.Value);
             }
             lbReadout.Text = text;
         }
