@@ -43,7 +43,8 @@ namespace Birga
                     || !TryParseNumber(parameters[2], out high)
                     || !TryParseNumber(parameters[3], out low)
                     || !TryParseNumber(parameters[4], out close)
-                    || !TryParseNumber(parameters[5], out value))
+                    || !TryParseNumber(parameters[5], out value)
+                    || !(low <= Math.Min(open, close) && high >= Math.Max(open, close))) // OHLC throws on such bars
                 {
                     data.SkippedLines++;
                     continue;
@@ -54,6 +55,26 @@ namespace Birga
                 data.Times.Add(dt);
             }
             return data;
+        }
+
+        /// <summary>
+        /// Reason why the chart cannot be analyzed, or null if it can
+        /// </summary>
+        public string FindProblem()
+        {
+            for (int i = 0; i < Times.Count; ++i)
+            {
+                if (i > 0 && Times[i] <= Times[i - 1])
+                {
+                    return "dates are not in ascending order";
+                }
+                OHLC bar = Prices[i];
+                if (!(bar.Open > 0 && bar.High > 0 && bar.Low > 0 && bar.Close > 0 && Values[i] >= 0))
+                {
+                    return string.Format("invalid price or value on {0:yyyy-MM-dd}", Times[i]);
+                }
+            }
+            return null;
         }
 
         private static bool TryParseNumber(string text, out double value)

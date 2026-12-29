@@ -23,6 +23,8 @@ namespace Birga
         private List<DateTime> _times = null;
         private string _selectedCompany = "";
         private Model _model = new Model();
+        private ChartData _chart = null;
+        private float[] _scores = null; // of the current chart, null when there are no signals to show
         private AxisSpanUnderMouse _spanBeingDragged = null;
         DataSelectForm _dataSelectForm = new DataSelectForm();
         ScottPlot.Plottables.Crosshair CH;
@@ -200,6 +202,8 @@ namespace Birga
                 {
                     Log(string.Format("{0}: skipped {1} invalid line(s)", _selectedCompany, data.SkippedLines));
                 }
+                _chart = data;
+                UpdateSignals();
                 RenderChart();
             }
             catch (Exception ex)
@@ -226,7 +230,22 @@ namespace Birga
             }
         }
 
-        private async void btTrainModel_Click(object sender, EventArgs e)
+        private void btTrainModel_Click(object sender, EventArgs e)
+        {
+            RunOnCharts((files, log) =>
+            {
+                List<ChartData> charts = LoadCharts(files, log).Select(c => c.Value).ToList();
+                log("Training...");
+                _model.ModelTrain(charts, log);
+                log("Training is finished. Use Save Model to keep the result.");
+            });
+        }
+
+        /// <summary>
+        /// Run a long action for all charts of the list on a worker thread
+        /// </summary>
+        /// <param name="action">gets chart files and a log; must not touch UI</param>
+        private async void RunOnCharts(Action<string[], Action<string>> action)
         {
             string[] files = lbxCharts.Items.Cast<string>().Select(name => Path.Combine(_path, name)).ToArray();
             if (files.Length == 0)
@@ -235,14 +254,14 @@ namespace Birga
                 return;
             }
 
-            int pointsCount = _dataSelectForm.PointsCount;
-            // These are created on the UI thread, so their handlers run on it too
+            // Created on the UI thread, so its handler runs there too
             IProgress<string> log = new Progress<string>(Log);
             try
             {
-                SetTraining(true);
-                await Task.Run(() => TrainModelTask(files, pointsCount, log.Report));
-                Log("Training is finished. Use Save Model to keep the result.");
+                SetBusy(true);
+                await Task.Run(() => action(files, log.Report));
+                UpdateSignals();
+                RenderChart();
             }
             catch (Exception ex)
             {
@@ -250,20 +269,21 @@ namespace Birga
             }
             finally
             {
-                SetTraining(false);
+                SetBusy(false);
             }
         }
 
-        private void SetTraining(bool isTraining)
+        private void SetBusy(bool isBusy)
         {
             _progress = 0;
             pbLoadChart.Value = 0;
-            renderTimer.Enabled = isTraining;
-            btTrainModel.Enabled = !isTraining;
-            btSaveModel.Enabled = !isTraining;
-            btLoadModel.Enabled = !isTraining;
-            btLoadCharts.Enabled = !isTraining;
-            lbxCharts.Enabled = !isTraining;
+            renderTimer.Enabled = isBusy;
+            btTrainModel.Enabled = !isBusy;
+            btSaveModel.Enabled = !isBusy;
+            btLoadModel.Enabled = !isBusy;
+            btLoadCharts.Enabled = !isBusy;
+            btStartDetection.Enabled = !isBusy;
+            lbxCharts.Enabled = !isBusy;
         }
 
         private void btSaveModel_Click(object sender, EventArgs e)
@@ -289,7 +309,9 @@ namespace Birga
                 if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
                 {
                     _model.ModelLoad(_folderBrowserDialog.SelectedPath);
-                    Log(string.Format("Model is loaded. Window: {0} bars", _model.PointsCount));
+                    Log(string.Format("Model is loaded. It was built on data before {0:yyyy-MM-dd}", _model.SeenUntil));
+                    UpdateSignals();
+                    RenderChart();
                 }
             }
             catch (Exception ex)
@@ -300,13 +322,12 @@ namespace Birga
 
         private void btStartDetection_Click(object sender, EventArgs e)
         {
-            try
+            if (!_model.IsReady)
             {
+                MessageBox.Show("There is no model. Load or train a model first.");
+                return;
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
+            RunOnCharts(ScanTask);
         }
 
         private void ntPointsSelection_Click(object sender, EventArgs e)
@@ -368,8 +389,56 @@ namespace Birga
             sc.Axes.YAxis = plot.Axes.Right;
             sc.LegendText = "Value";
 
+            AddSignals();
+
             fpCharts.Refresh();
 
+        }
+
+        /// <summary>
+        /// Calculate signals of the current chart if there is a model
+        /// </summary>
+        private void UpdateSignals()
+        {
+            _scores = null;
+            if (!_model.IsReady || _chart == null)
+            {
+                return;
+            }
+            string problem = _chart.FindProblem();
+            if (problem != null)
+            {
+                Log(string.Format("{0}: no signals, {1}", _selectedCompany, problem));
+                return;
+            }
+            _scores = _model.Score(_chart);
+        }
+
+        /// <summary>
+        /// Mark bars after which a strong move is likely
+        /// </summary>
+        private void AddSignals()
+        {
+            if (_scores == null)
+            {
+                return;
+            }
+            int[] signals = Enumerable.Range(0, _scores.Length).Where(i => _scores[i] >= _model.Threshold).ToArray();
+            AddMarkers(signals.Where(i => _times[i] < _model.SeenUntil).ToArray(), Colors.Gray, "Signal in the data used for training");
+            AddMarkers(signals.Where(i => _times[i] >= _model.SeenUntil).ToArray(), Colors.Orange, "Strong move is likely (up or down)");
+            fpCharts.Plot.ShowLegend(Alignment.UpperLeft);
+        }
+
+        private void AddMarkers(int[] bars, Color color, string text)
+        {
+            if (bars.Length == 0)
+            {
+                return;
+            }
+            double[] xs = bars.Select(i => _times[i].ToOADate()).ToArray();
+            double[] ys = bars.Select(i => _prices[i].High * 1.02).ToArray(); // slightly above the bar
+            var markers = fpCharts.Plot.Add.Markers(xs, ys, MarkerShape.FilledTriangleDown, 7, color);
+            markers.LegendText = text;
         }
 
         /// <summary>
@@ -451,31 +520,62 @@ namespace Birga
 
         #region Tasks
         /// <summary>
-        /// Runs on a worker thread: must not touch UI
+        /// Load charts which can be analyzed. Runs on a worker thread: must not touch UI
         /// </summary>
-        private void TrainModelTask(string[] files, int pointsCount, Action<string> log)
+        private IEnumerable<KeyValuePair<string, ChartData>> LoadCharts(string[] files, Action<string> log)
         {
-            List<ChartData> charts = new List<ChartData>();
-            foreach (string file in files)
+            for (int i = 0; i < files.Length; ++i)
             {
-                ChartData chart = ChartData.Load(file);
+                string name = Path.GetFileName(files[i]);
+                ChartData chart = ChartData.Load(files[i]);
+                _progress = (i + 1) * 100 / files.Length;
                 if (chart.SkippedLines > 0)
                 {
-                    log(string.Format("{0}: skipped {1} invalid line(s)", Path.GetFileName(file), chart.SkippedLines));
+                    log(string.Format("{0}: skipped {1} invalid line(s)", name, chart.SkippedLines));
                 }
-                bool isOrdered = true;
-                for (int i = 1; i < chart.Times.Count && isOrdered; ++i)
+                string problem = chart.FindProblem();
+                if (problem != null)
                 {
-                    isOrdered = chart.Times[i] > chart.Times[i - 1];
-                }
-                if (!isOrdered)
-                {
-                    log(string.Format("{0}: dates are not in ascending order, the chart is not used", Path.GetFileName(file)));
+                    log(string.Format("{0}: the chart is not used, {1}", name, problem));
                     continue;
                 }
-                charts.Add(chart);
+                yield return new KeyValuePair<string, ChartData>(name, chart);
             }
-            _model.ModelTrain(charts, pointsCount, log, percent => _progress = percent);
+        }
+
+        /// <summary>
+        /// Find charts with a signal on the last bar. Runs on a worker thread: must not touch UI
+        /// </summary>
+        private void ScanTask(string[] files, Action<string> log)
+        {
+            const int shownCount = 20;
+            int total = 0;
+            var found = new List<Tuple<string, DateTime, float>>();
+            foreach (var chart in LoadCharts(files, log))
+            {
+                ++total;
+                int last = chart.Value.Times.Count - 1;
+                if (last < FeatureBuilder.MinBars)
+                {
+                    continue;
+                }
+                float score = _model.Score(chart.Value, last)[last];
+                if (score >= _model.Threshold)
+                {
+                    found.Add(Tuple.Create(chart.Key, chart.Value.Times[last], score));
+                }
+            }
+
+            log(string.Format("Signals on the last bar: {0} of {1} charts. A move of {2:P0} or more in {3} bars is likely, the direction is unknown",
+                found.Count, total, TrainingData.StrongMove, TrainingData.HorizonBars));
+            foreach (var item in found.OrderByDescending(f => f.Item3).Take(shownCount))
+            {
+                log(string.Format("  {0} {1:yyyy-MM-dd}: {2:P0}", item.Item1, item.Item2, item.Item3));
+            }
+            if (found.Count > shownCount)
+            {
+                log(string.Format("  ... and {0} more", found.Count - shownCount));
+            }
         }
 
         private void renderTimer_Tick(object sender, EventArgs e)
