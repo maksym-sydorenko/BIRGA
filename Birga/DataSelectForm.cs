@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
 
@@ -92,24 +93,26 @@ namespace Birga
                     using (StreamReader inputFile = new StreamReader(ofd.FileName))
                     {
                         string info = inputFile.ReadLine();
+                        if (info == null)
+                        {
+                            throw new Exception("Not correct input file");
+                        }
                         string[] info_s = info.Split(' ');
                         if (info_s.Length != 3)
                         {
                             throw new Exception("Not correct input file");
                         }
-                        trbPointsTemplate.Value = int.Parse(info_s[0]);
+                        int points_cnt = int.Parse(info_s[0]);
                         int pos_cnt = int.Parse(info_s[1]);
                         int neg_cnt = int.Parse(info_s[2]);
-                        for (int i = 0; i < pos_cnt; ++i)
-                        {
-                            string line = inputFile.ReadLine();
-                            lbxPositive.Items.Add(line);
-                        }
-                        for (int i = 0; i < neg_cnt; ++i)
-                        {
-                            string line = inputFile.ReadLine();
-                            lbxNegative.Items.Add(line);
-                        }
+                        // Read everything first, so a bad file does not damage current data
+                        List<string> positive = ReadLines(inputFile, pos_cnt);
+                        List<string> negative = ReadLines(inputFile, neg_cnt);
+
+                        trbPointsTemplate.Value = points_cnt;
+                        ApplyPointsCount();
+                        lbxPositive.Items.AddRange(positive.ToArray());
+                        lbxNegative.Items.AddRange(negative.ToArray());
                     }
                 }
             }
@@ -117,6 +120,21 @@ namespace Birga
             {
                 MessageBox.Show(ex.Message);
             }
+        }
+
+        private static List<string> ReadLines(StreamReader inputFile, int count)
+        {
+            List<string> lines = new List<string>();
+            for (int i = 0; i < count; ++i)
+            {
+                string line = inputFile.ReadLine();
+                if (line == null)
+                {
+                    throw new Exception("Not correct input file");
+                }
+                lines.Add(line);
+            }
+            return lines;
         }
 
         private void btSave_Click(object sender, EventArgs e)
@@ -171,6 +189,11 @@ namespace Birga
         }
 
         private void trbPointsTemplate_Scroll(object sender, EventArgs e)
+        {
+            ApplyPointsCount();
+        }
+
+        private void ApplyPointsCount()
         {
             lbPtTmplt.Text = String.Format("Points in template: {0}", trbPointsTemplate.Value);
            _points_cnt = trbPointsTemplate.Value;

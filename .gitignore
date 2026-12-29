@@ -1,0 +1,10 @@
+# Visual Studio
+.vs/
+*.suo
+
+# Build output
+bin/
+obj/
+
+# NuGet packages (restored from packages.config)
+packages/

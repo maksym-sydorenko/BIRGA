@@ -1,4 +1,5 @@
-﻿using Tensorflow;
+﻿using System;
+using Tensorflow;
 using Tensorflow.Keras.Engine;
 using static Tensorflow.Binding;
 using static Tensorflow.KerasApi;
@@ -75,39 +76,25 @@ namespace Birga
         }
 
         #region Load/Save
-        public bool ModelSave(string path)
+        public void ModelSave(string path)
         {
-            bool result = false;
-            try
+            if (_model == null)
             {
-                _model.save(path, save_format: "tf");
-                result = true;
+                throw new InvalidOperationException("There is no model to save. Load or train a model first.");
             }
-            catch
-            {
-            }
-            return result;
+            _model.save(path, save_format: "tf");
         }
 
-        public bool ModelLoad(string path)
+        public void ModelLoad(string path)
         {
-            bool result = false;
-            try
-            {
+            IModel model = tf.keras.models.load_model(path);
+            model.summary();
+            model.compile(tf.keras.optimizers.Adam(), tf.keras.losses.MeanSquaredError(), new string[] { "accuracy" });
 
-                _model = tf.keras.models.load_model(path);
-                _model.summary();
-                _model.compile(tf.keras.optimizers.Adam(), tf.keras.losses.MeanSquaredError(), new string[] { "accuracy" });
-
-                //var inputs = tf.random.normal(shape: (10, 5, 3));
-                //var outputs = tf.random.normal(shape: (10, 1));
-                //model.fit(inputs.numpy(), outputs.numpy(), batch_size: 10, epochs: 5, workers: 16, use_multiprocessing: true);
-                result = true;
-            }
-            catch
-            {
-            }
-            return result;
+            //var inputs = tf.random.normal(shape: (10, 5, 3));
+            //var outputs = tf.random.normal(shape: (10, 1));
+            //model.fit(inputs.numpy(), outputs.numpy(), batch_size: 10, epochs: 5, workers: 16, use_multiprocessing: true);
+            _model = model;
         }
         #endregion
 

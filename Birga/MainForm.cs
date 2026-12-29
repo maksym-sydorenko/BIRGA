@@ -2,6 +2,7 @@
 using ScottPlot.Plottables;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -15,14 +16,12 @@ namespace Birga
     public partial class MainForm : Form
     {
         private string _path = "";
-        private int _progress = 0;
+        private volatile int _progress = 0;
         private FolderBrowserDialog _folderBrowserDialog =  new FolderBrowserDialog();
         private List<OHLC> _prices = null;
         private List<double> _values = null;
         private List<DateTime> _times = null;
-        private Coordinates _mouseCoordinates;
         private string _selectedCompany = "";
-        private bool load_started;
         private Model _model = new Model();
         private AxisSpanUnderMouse _spanBeingDragged = null;
         DataSelectForm _dataSelectForm = new DataSelectForm();
@@ -48,32 +47,9 @@ namespace Birga
 
             fpCharts.Menu?.Clear();
 
-            fpCharts.Menu?.Add("Add Positive Template", (plot) =>
-            {
-                DateTime dateTime = DateTime.FromOADate(_mouseCoordinates.X);
-                string selection = string.Format("[{0}][{1}][{2}]", _selectedCompany, dateTime.ToString("yyyy-MM-dd"), _dataSelectForm.PointsCount);
-                if (_times != null
-                    && _times.Count > _dataSelectForm.PointsCount
-                    && dateTime >= _times[_dataSelectForm.PointsCount]
-                    && dateTime <= _times[_times.Count - 1])
-                {
-                    _dataSelectForm.AddSelection(selection, true);
-                }
-            });
+            fpCharts.Menu?.Add("Add Positive Template", (plot) => AddTemplate(true));
 
-            fpCharts.Menu?.Add("Add Negative Template", (plot) =>
-            {
-                DateTime dateTime = DateTime.FromOADate(_mouseCoordinates.X);
-                string selection = string.Format("[{0}][{1}][{2}]", _selectedCompany, dateTime.ToString("yyyy-MM-dd"), _dataSelectForm.PointsCount);
-
-                if (_times != null
-                    && _times.Count > _dataSelectForm.PointsCount
-                    && dateTime >= _times[_dataSelectForm.PointsCount]
-                    && dateTime <= _times[_times.Count - 1])
-                {
-                    _dataSelectForm.AddSelection(selection, false);
-                }
-            });
+            fpCharts.Menu?.Add("Add Negative Template", (plot) => AddTemplate(false));
 
             fpCharts.Menu?.Add("Auto Scale", (plot) =>
             {
@@ -131,10 +107,8 @@ namespace Birga
                 }
                 if (_spanBeingDragged != null)
                 {
-                    Pixel mousePixel = new Pixel(e.X, e.Y);
-                    Coordinates mouseCoordinates = fpCharts.Plot.GetCoordinates(mousePixel);
-                    _mouseCoordinates = mouseCoordinates;
                     _spanBeingDragged = null;
+                    SnapSpanToBars();
                     fpCharts.UserInputProcessor.Enable();
                 }
                 fpCharts.Refresh();
@@ -201,7 +175,7 @@ namespace Birga
             }
         }
 
-        private void lbxCharts_SelectedIndexChanged(object sender, EventArgs e)
+        private async void lbxCharts_SelectedIndexChanged(object sender, EventArgs e)
         {
             try
             {
@@ -209,19 +183,35 @@ namespace Birga
                 {
                     return;
                 }
-                string path = _path + "\\" + lbxCharts.SelectedItem.ToString();
+                string path = Path.Combine(_path, lbxCharts.SelectedItem.ToString());
                 _progress = 0;
                 pbLoadChart.Value = 0;
                 lbxCharts.Enabled = false;
                 lbxCharts.Cursor = Cursors.WaitCursor;
                 renderTimer.Enabled = true;
-                load_started = true;
-                Task.Run(() => LoadChartTask(path));
 
+                ChartData data = await Task.Run(() => LoadChartTask(path));
+
+                _prices = data.Prices;
+                _values = data.Values;
+                _times = data.Times;
+                _selectedCompany = fpCharts.Plot.Axes.Title.Label.Text = Path.GetFileName(path);
+                if (data.SkippedLines > 0)
+                {
+                    rtbLog.AppendText(string.Format("{0}: skipped {1} invalid line(s)\n", _selectedCompany, data.SkippedLines));
+                }
+                RenderChart();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message);
+            }
+            finally
+            {
+                renderTimer.Enabled = false;
+                pbLoadChart.Value = _progress;
+                lbxCharts.Enabled = true;
+                lbxCharts.Cursor = Cursors.Arrow;
             }
         }
 
@@ -254,8 +244,7 @@ namespace Birga
             {
                 if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
                 {
-                    _path = _folderBrowserDialog.SelectedPath;
-                    _model.ModelSave(_path);
+                    _model.ModelSave(_folderBrowserDialog.SelectedPath);
                 }
             }
             catch (Exception ex)
@@ -270,8 +259,7 @@ namespace Birga
             {
                 if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
                 {
-                    _path = _folderBrowserDialog.SelectedPath;
-                    _model.ModelLoad(_path);
+                    _model.ModelLoad(_folderBrowserDialog.SelectedPath);
                 }
             }
             catch (Exception ex)
@@ -330,31 +318,80 @@ namespace Birga
             CH.TextColor = Colors.White;
             CH.TextBackgroundColor = CH.HorizontalLine.Color;
 
-            lock (_prices)
+            HS = null;
+            if (_times.Count >= _dataSelectForm.PointsCount)
             {
-                if (_times.Count >= _dataSelectForm.PointsCount)
-                {
-                    HS = fpCharts.Plot.Add.HorizontalSpan(_times[0].ToOADate(), _times[_dataSelectForm.PointsCount].ToOADate());
-                    HS.IsDraggable = true;
-                    HS.IsResizable = false;
-                }
-
-                var ct = plot.Add.Candlestick(_prices);
-                ct.Axes.YAxis = plot.Axes.Left;
-                fpCharts.Plot.Axes.DateTimeTicksBottom();
-
-                DateTime[] xs = _times.ToArray();
-                double[] ys = _values.ToArray();
-
-                var sc = plot.Add.Scatter(xs, ys, Colors.Aqua);
-                sc.Axes.YAxis = plot.Axes.Right;
-                sc.LegendText = "Value";
-                var axis = plot.Axes.DateTimeTicksBottom();
-
+                HS = fpCharts.Plot.Add.HorizontalSpan(_times[0].ToOADate(), _times[_dataSelectForm.PointsCount - 1].ToOADate());
+                HS.IsDraggable = true;
+                HS.IsResizable = false;
             }
+
+            var ct = plot.Add.Candlestick(_prices);
+            ct.Axes.YAxis = plot.Axes.Left;
+            fpCharts.Plot.Axes.DateTimeTicksBottom();
+
+            DateTime[] xs = _times.ToArray();
+            double[] ys = _values.ToArray();
+
+            var sc = plot.Add.Scatter(xs, ys, Colors.Aqua);
+            sc.Axes.YAxis = plot.Axes.Right;
+            sc.LegendText = "Value";
 
             fpCharts.Refresh();
 
+        }
+
+        /// <summary>
+        /// Index of the first bar of the selected window, or -1 if there is no window
+        /// </summary>
+        private int GetWindowStartIndex()
+        {
+            if (HS == null || _times == null || _times.Count < _dataSelectForm.PointsCount)
+            {
+                return -1;
+            }
+
+            double left = Math.Min(HS.X1, HS.X2);
+            int lastStart = _times.Count - _dataSelectForm.PointsCount;
+            int best = 0;
+            for (int i = 1; i <= lastStart; ++i)
+            {
+                if (Math.Abs(_times[i].ToOADate() - left) < Math.Abs(_times[best].ToOADate() - left))
+                {
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Align the window to bars, so it always covers exactly PointsCount of them
+        /// </summary>
+        private void SnapSpanToBars()
+        {
+            int start = GetWindowStartIndex();
+            if (start < 0)
+            {
+                return;
+            }
+            HS.X1 = _times[start].ToOADate();
+            HS.X2 = _times[start + _dataSelectForm.PointsCount - 1].ToOADate();
+        }
+
+        /// <summary>
+        /// Add the selected window as a template; the date is the last bar of the window
+        /// </summary>
+        private void AddTemplate(bool isPositive)
+        {
+            int start = GetWindowStartIndex();
+            if (start < 0)
+            {
+                return;
+            }
+            int pointsCount = _dataSelectForm.PointsCount;
+            DateTime lastBar = _times[start + pointsCount - 1];
+            string selection = string.Format("[{0}][{1}][{2}]", _selectedCompany, lastBar.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), pointsCount);
+            _dataSelectForm.AddSelection(selection, isPositive);
         }
 
         private AxisSpanUnderMouse GetSpanUnderMouse(float x, float y)
@@ -377,70 +414,60 @@ namespace Birga
         #endregion
 
         #region Tasks
-        private void LoadChartTask(string file)
+        private class ChartData
         {
-            try
+            public readonly List<OHLC> Prices = new List<OHLC>();
+            public readonly List<double> Values = new List<double>();
+            public readonly List<DateTime> Times = new List<DateTime>();
+            public int SkippedLines = 0;
+        }
+
+        /// <summary>
+        /// Runs on a worker thread: must not touch UI or form data, except _progress
+        /// </summary>
+        private ChartData LoadChartTask(string file)
+        {
+            ChartData data = new ChartData();
+            TimeSpan timeSpan = TimeSpan.FromHours(24);
+            string[] lines = File.ReadAllLines(file);
+            for (int i = 0; i < lines.Length; ++i)
             {
-                if (_prices == null)
-                    _prices = new List<OHLC>();
-                else
-                    _prices.Clear();
+                _progress = (int)((i + 1) * 100L / lines.Length);
 
-                if (_values == null)
-                    _values = new List<double>();
-                else
-                    _values.Clear();
-
-                if (_times == null)
-                    _times = new List<DateTime>();
-                else
-                    _times.Clear();
-
-                var lines = File.ReadLines(file);
-                _selectedCompany = fpCharts.Plot.Axes.Title.Label.Text = Path.GetFileName(file);
-                TimeSpan timeSpan = TimeSpan.FromHours(24);
-                int total = lines.Count<string>();
-                int cnt = 0;
-                foreach (string line in lines)
+                string[] parameters = lines[i].Split(',');
+                DateTime dt;
+                if (!DateTime.TryParseExact(parameters[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
                 {
-                    string[] parameters = line.Split(',');
-                    DateTime dt = new DateTime();
-                    if (DateTime.TryParseExact(parameters[0], "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out dt))
-                    {
-                        double open = double.Parse(parameters[1]);//Generate.RandomNumber(20, 40) + prices.Count;
-                        double close = double.Parse(parameters[4]);//  Generate.RandomNumber(20, 40) + prices.Count;
-                        double high = double.Parse(parameters[2]);// Math.Max(open, close) + Generate.RandomNumber(5);
-                        double low = double.Parse(parameters[3]);// Math.Min(open, close) - Generate.RandomNumber(5);
-                        double value = double.Parse(parameters[5]);
-                        lock (_prices)
-                        {
-                            cnt++;
-                            _progress = cnt * 100 / total;
-                            _prices.Add(new OHLC(open, high, low, close, dt, timeSpan));
-                            _values.Add(value);
-                            _times.Add(new DateTime(dt.Ticks));
-                        }
-
-                    }
+                    continue; // header or empty line
                 }
+
+                double open = 0, high = 0, low = 0, close = 0, value = 0;
+                if (parameters.Length < 6
+                    || !TryParseNumber(parameters[1], out open)
+                    || !TryParseNumber(parameters[2], out high)
+                    || !TryParseNumber(parameters[3], out low)
+                    || !TryParseNumber(parameters[4], out close)
+                    || !TryParseNumber(parameters[5], out value))
+                {
+                    data.SkippedLines++;
+                    continue;
+                }
+
+                data.Prices.Add(new OHLC(open, high, low, close, dt, timeSpan));
+                data.Values.Add(value);
+                data.Times.Add(dt);
             }
-            catch { }
-            finally
-            {
-                load_started = false;
-            }
+            return data;
+        }
+
+        private static bool TryParseNumber(string text, out double value)
+        {
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
 
         private void renderTimer_Tick(object sender, EventArgs e)
         {
             pbLoadChart.Value = _progress;
-            RenderChart();
-            if (!load_started)
-            {
-                lbxCharts.Enabled = true;
-                lbxCharts.Cursor = Cursors.Arrow;
-                renderTimer.Enabled = false;
-            }
         }
         #endregion
 
