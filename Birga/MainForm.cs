@@ -190,7 +190,7 @@ namespace Birga
                 lbxCharts.Cursor = Cursors.WaitCursor;
                 renderTimer.Enabled = true;
 
-                ChartData data = await Task.Run(() => LoadChartTask(path));
+                ChartData data = await Task.Run(() => ChartData.Load(path, percent => _progress = percent));
 
                 _prices = data.Prices;
                 _values = data.Values;
@@ -198,7 +198,7 @@ namespace Birga
                 _selectedCompany = fpCharts.Plot.Axes.Title.Label.Text = Path.GetFileName(path);
                 if (data.SkippedLines > 0)
                 {
-                    rtbLog.AppendText(string.Format("{0}: skipped {1} invalid line(s)\n", _selectedCompany, data.SkippedLines));
+                    Log(string.Format("{0}: skipped {1} invalid line(s)", _selectedCompany, data.SkippedLines));
                 }
                 RenderChart();
             }
@@ -226,16 +226,44 @@ namespace Birga
             }
         }
 
-        private void btTrainModel_Click(object sender, EventArgs e)
+        private async void btTrainModel_Click(object sender, EventArgs e)
         {
+            string[] files = lbxCharts.Items.Cast<string>().Select(name => Path.Combine(_path, name)).ToArray();
+            if (files.Length == 0)
+            {
+                MessageBox.Show("Load charts first.");
+                return;
+            }
+
+            int pointsCount = _dataSelectForm.PointsCount;
+            // These are created on the UI thread, so their handlers run on it too
+            IProgress<string> log = new Progress<string>(Log);
             try
             {
-                _model.ModelTrain();
+                SetTraining(true);
+                await Task.Run(() => TrainModelTask(files, pointsCount, log.Report));
+                Log("Training is finished. Use Save Model to keep the result.");
             }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message);
             }
+            finally
+            {
+                SetTraining(false);
+            }
+        }
+
+        private void SetTraining(bool isTraining)
+        {
+            _progress = 0;
+            pbLoadChart.Value = 0;
+            renderTimer.Enabled = isTraining;
+            btTrainModel.Enabled = !isTraining;
+            btSaveModel.Enabled = !isTraining;
+            btLoadModel.Enabled = !isTraining;
+            btLoadCharts.Enabled = !isTraining;
+            lbxCharts.Enabled = !isTraining;
         }
 
         private void btSaveModel_Click(object sender, EventArgs e)
@@ -245,6 +273,7 @@ namespace Birga
                 if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
                 {
                     _model.ModelSave(_folderBrowserDialog.SelectedPath);
+                    Log("Model is saved to " + _folderBrowserDialog.SelectedPath);
                 }
             }
             catch (Exception ex)
@@ -260,6 +289,7 @@ namespace Birga
                 if (_folderBrowserDialog.ShowDialog() == DialogResult.OK)
                 {
                     _model.ModelLoad(_folderBrowserDialog.SelectedPath);
+                    Log(string.Format("Model is loaded. Window: {0} bars", _model.PointsCount));
                 }
             }
             catch (Exception ex)
@@ -298,6 +328,7 @@ namespace Birga
         {
             try
             {
+                rtbLog.Clear();
             }
             catch (Exception ex)
             {
@@ -411,58 +442,40 @@ namespace Birga
         #endregion
 
         #region Logging
+        private void Log(string message)
+        {
+            rtbLog.AppendText(message + "\n");
+            rtbLog.ScrollToCaret();
+        }
         #endregion
 
         #region Tasks
-        private class ChartData
-        {
-            public readonly List<OHLC> Prices = new List<OHLC>();
-            public readonly List<double> Values = new List<double>();
-            public readonly List<DateTime> Times = new List<DateTime>();
-            public int SkippedLines = 0;
-        }
-
         /// <summary>
-        /// Runs on a worker thread: must not touch UI or form data, except _progress
+        /// Runs on a worker thread: must not touch UI
         /// </summary>
-        private ChartData LoadChartTask(string file)
+        private void TrainModelTask(string[] files, int pointsCount, Action<string> log)
         {
-            ChartData data = new ChartData();
-            TimeSpan timeSpan = TimeSpan.FromHours(24);
-            string[] lines = File.ReadAllLines(file);
-            for (int i = 0; i < lines.Length; ++i)
+            List<ChartData> charts = new List<ChartData>();
+            foreach (string file in files)
             {
-                _progress = (int)((i + 1) * 100L / lines.Length);
-
-                string[] parameters = lines[i].Split(',');
-                DateTime dt;
-                if (!DateTime.TryParseExact(parameters[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+                ChartData chart = ChartData.Load(file);
+                if (chart.SkippedLines > 0)
                 {
-                    continue; // header or empty line
+                    log(string.Format("{0}: skipped {1} invalid line(s)", Path.GetFileName(file), chart.SkippedLines));
                 }
-
-                double open = 0, high = 0, low = 0, close = 0, value = 0;
-                if (parameters.Length < 6
-                    || !TryParseNumber(parameters[1], out open)
-                    || !TryParseNumber(parameters[2], out high)
-                    || !TryParseNumber(parameters[3], out low)
-                    || !TryParseNumber(parameters[4], out close)
-                    || !TryParseNumber(parameters[5], out value))
+                bool isOrdered = true;
+                for (int i = 1; i < chart.Times.Count && isOrdered; ++i)
                 {
-                    data.SkippedLines++;
+                    isOrdered = chart.Times[i] > chart.Times[i - 1];
+                }
+                if (!isOrdered)
+                {
+                    log(string.Format("{0}: dates are not in ascending order, the chart is not used", Path.GetFileName(file)));
                     continue;
                 }
-
-                data.Prices.Add(new OHLC(open, high, low, close, dt, timeSpan));
-                data.Values.Add(value);
-                data.Times.Add(dt);
+                charts.Add(chart);
             }
-            return data;
-        }
-
-        private static bool TryParseNumber(string text, out double value)
-        {
-            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            _model.ModelTrain(charts, pointsCount, log, percent => _progress = percent);
         }
 
         private void renderTimer_Tick(object sender, EventArgs e)
