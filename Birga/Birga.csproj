@@ -8,6 +8,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Birga</RootNamespace>
     <AssemblyName>Birga</AssemblyName>
+    <ApplicationIcon>ico\icon.ico</ApplicationIcon>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
@@ -96,6 +97,9 @@
     <Compile Include="Program.cs" />
     <Compile Include="TrainingData.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <EmbeddedResource Include="ico\icon.ico">
+      <LogicalName>Birga.icon.ico</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="DataSelectForm.resx">
       <DependentUpon>DataSelectForm.cs</DependentUpon>
     </EmbeddedResource>

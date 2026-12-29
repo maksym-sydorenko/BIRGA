@@ -35,6 +35,11 @@ namespace Birga
         public MainForm()
         {
             InitializeComponent();
+            using (Stream icon = typeof(MainForm).Assembly.GetManifestResourceStream("Birga.icon.ico"))
+            {
+                Icon = new System.Drawing.Icon(icon);
+                _dataSelectForm.Icon = Icon;
+            }
             _dataSelectForm.OnPointsCountChanged += _dataSelectForm_OnPointsCountChanged;
             pbLoadChart.Maximum = 100;
             pbLoadChart.Minimum = 0;
